@@ -52,12 +52,15 @@ cargo build --release
 
 ### Windows x64 (CPU AVX2 phổ thông — không cần card rời)
 ```powershell
+$env:LLAMA_STATIC_CRT = "1"
 cargo build --release
 .\target\release\auravoice-rs.exe --port 18888
 ```
 
 ### Windows x64 có GPU tăng tốc (Vulkan hoặc CUDA)
 ```powershell
+$env:LLAMA_STATIC_CRT = "1"
+
 # NVIDIA / AMD / Intel GPU (Vulkan SDK):
 cargo build --release --features windows-vulkan
 

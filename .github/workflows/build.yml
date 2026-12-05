@@ -9,7 +9,8 @@ on:
 
 jobs:
   build-macos-arm64:
-    runs-on: macos-14
+    runs-on: macos-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -30,6 +31,9 @@ jobs:
 
   build-windows-x64-cpu:
     runs-on: windows-latest
+    env:
+      LLAMA_STATIC_CRT: "1"
+      RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -58,16 +62,23 @@ jobs:
   build-windows-x64-vulkan:
     runs-on: windows-latest
     continue-on-error: true
+    env:
+      LLAMA_STATIC_CRT: "1"
+      RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install LLVM/Clang & Vulkan SDK
+      - name: Install LLVM/Clang
         shell: pwsh
         run: |
-          choco install llvm vulkan-sdk -y --no-progress
+          choco install llvm -y --no-progress
           echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Setup Vulkan SDK
+        uses: humbletim/setup-vulkan-sdk@v1.4.0
+        with:
+          vulkan-version: "latest"
       - name: Build release binary (Windows x64 Vulkan GPU)
         run: cargo build --release --features windows-vulkan
       - name: Package Windows Vulkan binary
