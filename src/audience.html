@@ -1,0 +1,1070 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0b0e14" />
+<title>AuraVoice — Phụ Đề Trực Tiếp</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --header-bg: rgba(16, 20, 29, 0.92);
+    --card: #131823;
+    --card-2: #1a2130;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --muted-2: #64748b;
+    --accent: #f97316;
+    --accent-soft: rgba(249, 115, 22, 0.15);
+    --emerald: #34d399;
+    --emerald-soft: rgba(52, 211, 153, 0.14);
+    --amber: #fbbf24;
+    --mt-size: 20px;
+  }
+
+  body.light {
+    --bg: #f4f5fb;
+    --header-bg: rgba(255, 255, 255, 0.94);
+    --card: #ffffff;
+    --card-2: #f4f5fc;
+    --border: #e8eaf2;
+    --border-strong: #d5d9e8;
+    --shadow: 0 2px 12px rgba(31, 35, 41, 0.05);
+    --text: #1f2329;
+    --muted: #646a73;
+    --muted-2: #8f959e;
+    --accent: #615ced;
+    --accent-soft: rgba(97, 92, 237, 0.11);
+    --emerald: #059669;
+    --emerald-soft: rgba(5, 150, 105, 0.11);
+    --amber: #d97706;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    transition: background .2s ease, color .2s ease;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* ==================== STICKY MOBILE HEADER ==================== */
+  .app-header {
+    flex-shrink: 0;
+    position: relative;
+    z-index: 20;
+    background: var(--header-bg);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border-bottom: 1px solid var(--border);
+    padding-top: env(safe-area-inset-top);
+  }
+  .header-inner {
+    max-width: 640px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 10px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--emerald);
+    flex-shrink: 0;
+    box-shadow: 0 0 0 3px var(--emerald-soft);
+  }
+  .status-dot.reconnecting {
+    background: var(--amber);
+    box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.2);
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .size-stepper {
+    display: inline-flex;
+    align-items: center;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    overflow: hidden;
+  }
+  .size-stepper button {
+    height: 100%;
+    padding: 0 9px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .size-stepper button:active { background: rgba(128, 128, 128, 0.16); }
+  .size-divider { width: 1px; height: 14px; background: var(--border); }
+
+  .icon-btn {
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .icon-btn.square { width: 34px; padding: 0; }
+  .icon-btn.active {
+    background: var(--emerald-soft);
+    border-color: var(--emerald);
+    color: var(--emerald);
+  }
+  .icon-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+
+  /* ==================== ROW 2: NATIVE LANGUAGE SELECT + BILINGUAL TOGGLE ==================== */
+  .picker-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .select-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--border-strong);
+    background: var(--card);
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .select-wrap:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .select-globe {
+    width: 17px;
+    height: 17px;
+    color: var(--accent);
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+  .select-label {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+  }
+  .select-chevron {
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+    flex-shrink: 0;
+    pointer-events: none;
+  }
+  .lang-select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    font-size: 16px; /* >=16px prevents iOS Safari zoom on tap */
+    cursor: pointer;
+    margin: 0;
+    border: none;
+  }
+
+  .bi-btn {
+    height: 44px;
+    padding: 0 9px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--card-2);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .bi-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .bi-btn.calm-on {
+    background: var(--emerald-soft);
+    border-color: var(--emerald);
+    color: var(--emerald);
+  }
+
+  button:focus { outline: none; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ==================== FEED AREA ==================== */
+  .feed-scroll {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    overflow-y: auto;
+    overflow-anchor: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  .feed {
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+    min-height: 100%;
+    padding: 14px 14px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  body.mt-only .src { display: none; }
+  body.mt-only .card-divider { display: none; }
+  body.mt-only .mt { margin-top: 0; }
+
+  /* Pinned Bottom Live Dock */
+  .live-dock {
+    flex-shrink: 0;
+    width: 100%;
+    display: none;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
+    z-index: 15;
+  }
+  .live-dock.show { display: block; }
+  .live-dock-inner {
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+  }
+  .live-card {
+    background: var(--card);
+    border: 1px solid var(--accent);
+    border-left: 4px solid var(--accent);
+    border-radius: 16px;
+    padding: 15px 16px;
+    box-shadow: var(--shadow);
+    display: none;
+  }
+  .live-card.show { display: block; }
+  .live-dock .live-card {
+    display: block;
+    max-height: 28dvh;
+    overflow-y: auto;
+  }
+  .live-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .seg-tent { opacity: 0.56; font-weight: 500; }
+  .pulse-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    margin-left: 7px;
+    vertical-align: middle;
+    animation: softDot 1.3s ease-in-out infinite;
+  }
+  @keyframes softDot { 0%,100% { opacity: 0.25; } 50% { opacity: 1; } }
+
+  /* Cards List */
+  #cards {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    flex: 1;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 15px 17px 16px;
+    box-shadow: var(--shadow);
+    opacity: 0.88;
+    transition: opacity .25s ease, border-color .25s ease;
+    animation: cardIn 280ms cubic-bezier(.22,1,.36,1) both;
+  }
+  @keyframes cardIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 0.88; transform: translateY(0); } }
+  .card.latest {
+    opacity: 1;
+    border-color: var(--border-strong);
+    border-left: 3px solid var(--emerald);
+    animation: cardInLatest 280ms cubic-bezier(.22,1,.36,1) both;
+  }
+  @keyframes cardInLatest { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  .card.refined { border-color: rgba(52, 211, 153, 0.36); }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--muted-2);
+    margin-bottom: 9px;
+  }
+  .card-time-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .spk-avatar {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .spk-name {
+    font-weight: 700;
+    color: var(--text);
+    font-size: 12px;
+  }
+  .src {
+    font-size: calc(var(--mt-size) * 0.72);
+    color: var(--muted);
+    line-height: 1.62;
+    font-weight: 500;
+    word-wrap: break-word;
+  }
+  .card-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 10px 0;
+  }
+  .mt {
+    font-size: var(--mt-size);
+    font-weight: 650;
+    line-height: 1.62;
+    color: var(--text);
+    letter-spacing: -0.015em;
+    margin-top: 0;
+    word-wrap: break-word;
+  }
+  .w-glide { display: inline; animation: wordGlide 220ms ease-out both; }
+  @keyframes wordGlide { from { opacity: 0.18; } to { opacity: 1; } }
+  .calm-wait {
+    font-size: 13px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .w-upgraded { border-radius: 4px; animation: termFlash 1.4s ease both; }
+  @keyframes termFlash {
+    0% { color: var(--emerald); background: rgba(16, 185, 129, 0.18); }
+    100% { color: inherit; background: transparent; }
+  }
+  .meta {
+    font-size: 11.5px;
+    color: var(--muted-2);
+    margin-top: 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .ref-tag { color: var(--emerald); font-weight: 600; }
+
+  /* Empty State */
+  .empty-card {
+    margin: auto 0;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 36px 24px;
+    text-align: center;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .empty-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--emerald-soft);
+    color: var(--emerald);
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .empty-title {
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+  .empty-desc {
+    font-size: 14px;
+    color: var(--muted);
+    line-height: 1.55;
+    max-width: 340px;
+  }
+  .empty-tip {
+    margin-top: 8px;
+    font-size: 12.5px;
+    color: var(--muted-2);
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    padding: 8px 13px;
+    border-radius: 10px;
+  }
+
+  .new-pill {
+    position: fixed;
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-size: 13.5px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    display: none;
+    z-index: 25;
+  }
+  body.has-live-dock .new-pill { bottom: calc(118px + env(safe-area-inset-bottom)); }
+  .new-pill.show { display: block; }
+</style>
+</head>
+<body class="light">
+
+<header class="app-header">
+  <div class="header-inner">
+    <div class="top-row">
+      <div class="brand">
+        <span id="conn-dot" class="status-dot"></span>
+        <span id="conn-title" class="brand-title">Phụ đề trực tiếp</span>
+      </div>
+      <div class="actions">
+        <div class="size-stepper" aria-label="Cỡ chữ">
+          <button onclick="resizeFont(-2)" aria-label="Giảm cỡ chữ">A−</button>
+          <span class="size-divider"></span>
+          <button onclick="resizeFont(2)" aria-label="Tăng cỡ chữ">A+</button>
+        </div>
+        <button id="btn-tts" class="icon-btn" onclick="toggleTts()" aria-label="Nghe đọc qua tai nghe">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+          <span id="tts-lbl">Nghe</span>
+        </button>
+        <button id="btn-theme" class="icon-btn square" onclick="toggleTheme()" aria-label="Chuyển nền sáng hoặc tối" title="Sáng / Tối">
+          <svg id="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg id="ico-moon" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="picker-row">
+      <div class="select-wrap">
+        <svg class="select-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        <span id="lang-display" class="select-label">Ngôn ngữ chính</span>
+        <svg class="select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        <select id="lang-select" class="lang-select" aria-label="Chọn ngôn ngữ phụ đề">
+          <option value="main">Ngôn ngữ chính</option>
+          <option value="eng_Latn">English</option>
+          <option value="vie_Latn">Tiếng Việt</option>
+          <option value="kor_Hang">한국어 (Korean)</option>
+          <option value="jpn_Jpan">日本語 (Japanese)</option>
+          <option value="zho_Hans">中文 (Chinese)</option>
+          <option value="tha_Thai">ไทย (Thai)</option>
+          <option value="fra_Latn">Français (French)</option>
+          <option value="deu_Latn">Deutsch (German)</option>
+        </select>
+      </div>
+      <button id="btn-bi" class="bi-btn" onclick="toggleBilingual()" title="Ẩn hoặc hiện câu gốc">Song ngữ</button>
+      <button id="btn-pace" class="bi-btn calm-on" onclick="togglePace()" title="Chế độ đọc êm mắt hoặc chạy tức thì">Êm mắt</button>
+    </div>
+  </div>
+</header>
+
+<main id="feed-scroll" class="feed-scroll">
+  <div id="feed-inner" class="feed">
+    <div id="cards"></div>
+  </div>
+</main>
+
+<section id="live-dock" class="live-dock" aria-live="polite">
+  <div class="live-dock-inner">
+    <div id="live" class="live-card">
+      <div id="live-head" class="live-head"><span class="pulse-dot" style="margin:0"></span> Đang nghe câu tiếp theo</div>
+      <div id="live-src" class="src"></div>
+      <div id="live-mt" class="mt"></div>
+    </div>
+  </div>
+</section>
+
+<button id="new-pill" class="new-pill" onclick="jumpToBottom()">↓ Về câu mới nhất</button>
+
+<script>
+const esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const TTS_LOCALES = {
+  eng_Latn: 'en-US', vie_Latn: 'vi-VN', kor_Hang: 'ko-KR', jpn_Jpan: 'ja-JP',
+  zho_Hans: 'zh-CN', zho_Hant: 'zh-TW', tha_Thai: 'th-TH', fra_Latn: 'fr-FR',
+  deu_Latn: 'de-DE', spa_Latn: 'es-ES', rus_Cyrl: 'ru-RU', ind_Latn: 'id-ID',
+  khm_Khmr: 'km-KH', lao_Laoo: 'lo-LA', ita_Latn: 'it-IT', por_Latn: 'pt-PT',
+  arb_Arab: 'ar-SA', hin_Deva: 'hi-IN'
+};
+const RTL_LANGS = new Set(['arb_Arab']);
+
+let curLang = localStorage.getItem('auravoice_qr_lang') || 'main';
+let fontSize = Number(localStorage.getItem('auravoice_qr_fs')) || 20;
+let isLight = localStorage.getItem('auravoice_qr_theme_v2') !== 'dark';
+let mtOnly = localStorage.getItem('auravoice_qr_mtonly') === '1';
+let calmMode = localStorage.getItem('auravoice_qr_calm') !== '0';
+let ttsEnabled = false;
+let ws = null;
+let pingTimer = null;
+let autoFollow = true;
+const feedScrollEl = () => document.getElementById('feed-scroll');
+let isProgrammaticScroll = false;
+let lastScrollTop = 0;
+let liveSrcState = '';
+let liveMtState = null;
+
+function applyPrefs() {
+  document.documentElement.style.setProperty('--mt-size', fontSize + 'px');
+  document.body.classList.toggle('light', isLight);
+  document.body.classList.toggle('mt-only', mtOnly);
+  document.getElementById('ico-sun').style.display = isLight ? 'none' : 'block';
+  document.getElementById('ico-moon').style.display = isLight ? 'block' : 'none';
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', isLight ? '#ffffff' : '#0b0e14');
+
+  const biBtn = document.getElementById('btn-bi');
+  biBtn.textContent = mtOnly ? 'Chỉ bản dịch' : 'Song ngữ';
+  biBtn.classList.toggle('active', mtOnly);
+
+  const paceBtn = document.getElementById('btn-pace');
+  if (paceBtn) {
+    paceBtn.textContent = calmMode ? 'Êm mắt' : 'Tức thì';
+    paceBtn.classList.toggle('calm-on', calmMode);
+    paceBtn.classList.toggle('active', !calmMode);
+  }
+  renderLiveCard();
+
+  const sel = document.getElementById('lang-select');
+  if (sel && Array.from(sel.options).some(o => o.value === curLang)) {
+    sel.value = curLang;
+  }
+  syncLangDisplay();
+}
+
+function togglePace() {
+  calmMode = !calmMode;
+  localStorage.setItem('auravoice_qr_calm', calmMode ? '1' : '0');
+  applyPrefs();
+}
+
+function syncLangDisplay() {
+  const sel = document.getElementById('lang-select');
+  const disp = document.getElementById('lang-display');
+  if (!sel || !disp) return;
+  const opt = sel.options[sel.selectedIndex];
+  disp.textContent = opt ? opt.textContent : 'Ngôn ngữ chính';
+}
+
+function resizeFont(delta) {
+  fontSize = Math.max(15, Math.min(30, fontSize + delta));
+  localStorage.setItem('auravoice_qr_fs', String(fontSize));
+  applyPrefs();
+}
+
+function toggleTheme() {
+  isLight = !isLight;
+  localStorage.setItem('auravoice_qr_theme_v2', isLight ? 'light' : 'dark');
+  applyPrefs();
+}
+
+function toggleBilingual() {
+  mtOnly = !mtOnly;
+  localStorage.setItem('auravoice_qr_mtonly', mtOnly ? '1' : '0');
+  applyPrefs();
+}
+
+function toggleTts() {
+  ttsEnabled = !ttsEnabled;
+  const btn = document.getElementById('btn-tts');
+  document.getElementById('tts-lbl').textContent = ttsEnabled ? 'Đang đọc' : 'Nghe';
+  btn.classList.toggle('active', ttsEnabled);
+  if (!ttsEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+}
+
+function speakIfEnabled(text, langCode) {
+  if (!ttsEnabled || !window.speechSynthesis || !text) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = TTS_LOCALES[langCode] || TTS_LOCALES[curLang] || 'en-US';
+    u.rate = 1.03;
+    window.speechSynthesis.speak(u);
+  } catch (_) {}
+}
+
+async function loadAllLanguages() {
+  try {
+    const res = await fetch('/api/languages');
+    const data = await res.json();
+    const list = data.languages || [];
+    if (!list.length) return;
+    const sel = document.getElementById('lang-select');
+    const opts = ['<option value="main">Ngôn ngữ chính</option>'];
+    for (const l of list) {
+      const label = l.native === l.english
+        ? l.native
+        : `${l.native} (${l.english})`;
+      opts.push(`<option value="${esc(l.code)}">${esc(label)}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    applyPrefs();
+  } catch (_) {}
+}
+
+function clearLive() {
+  liveSrcState = '';
+  liveMtState = null;
+  document.getElementById('live').classList.remove('show');
+  document.getElementById('live-dock').classList.remove('show');
+  document.body.classList.remove('has-live-dock');
+  document.getElementById('live-src').innerHTML = '';
+  document.getElementById('live-mt').innerHTML = '';
+}
+
+function renderLiveCard() {
+  const dock = document.getElementById('live-dock');
+  const box = document.getElementById('live');
+  if (!liveSrcState && !liveMtState) {
+    box.classList.remove('show');
+    dock.classList.remove('show');
+    document.body.classList.remove('has-live-dock');
+    return;
+  }
+  box.classList.add('show');
+  dock.classList.add('show');
+  document.body.classList.add('has-live-dock');
+  const headEl = document.getElementById('live-head');
+  const srcEl = document.getElementById('live-src');
+  const mtEl = document.getElementById('live-mt');
+  if (calmMode) {
+    headEl.innerHTML = '<span class="pulse-dot" style="margin:0"></span> Đang nghe câu tiếp theo...';
+    srcEl.innerHTML = '';
+    mtEl.innerHTML = '<div class="calm-wait">Hoàn chỉnh câu xong sẽ hiển thị ngay để mắt đọc êm, không nhấp nháy.</div>';
+  } else {
+    headEl.innerHTML = '<span class="pulse-dot" style="margin:0"></span> Đang dịch trực tiếp';
+    srcEl.innerHTML = liveSrcState || '';
+    if (liveMtState) {
+      mtEl.dir = RTL_LANGS.has(curLang) ? 'rtl' : 'ltr';
+      mtEl.innerHTML = liveMtState;
+    } else {
+      mtEl.innerHTML = '<span class="seg-tent">Đang dịch...</span><span class="pulse-dot"></span>';
+    }
+  }
+  if (autoFollow) pinToBottom();
+}
+
+function isNearBottom() {
+  const sc = feedScrollEl();
+  if (!sc) return true;
+  return (sc.scrollHeight - sc.scrollTop - sc.clientHeight) <= 72;
+}
+
+function pinToBottom() {
+  const sc = feedScrollEl();
+  if (!sc) return;
+  isProgrammaticScroll = true;
+  sc.scrollTop = sc.scrollHeight;
+  lastScrollTop = sc.scrollTop;
+  requestAnimationFrame(() => {
+    if (autoFollow) {
+      sc.scrollTop = sc.scrollHeight;
+      lastScrollTop = sc.scrollTop;
+    }
+    isProgrammaticScroll = false;
+  });
+}
+
+function jumpToBottom() {
+  autoFollow = true;
+  document.getElementById('new-pill').classList.remove('show');
+  pinToBottom();
+}
+
+function glideTextInto(el, fullText) {
+  const txt = String(fullText || '');
+  const hasCjk = /[\u4E00-\u9FFF\u3040-\u30FF]/.test(txt);
+  const units = hasCjk ? Array.from(txt) : txt.split(/\s+/).filter(Boolean);
+  if (units.length <= 6) {
+    el.textContent = txt;
+    return;
+  }
+  const chunkSize = hasCjk ? 5 : 3;
+  let shown = 0;
+  el.textContent = '';
+  function step() {
+    const end = Math.min(units.length, shown + chunkSize);
+    const sp = document.createElement('span');
+    sp.className = 'w-glide';
+    const piece = hasCjk ? units.slice(shown, end).join('') : units.slice(shown, end).join(' ');
+    sp.textContent = (!hasCjk && shown > 0 ? ' ' : '') + piece;
+    el.appendChild(sp);
+    if (autoFollow) pinToBottom();
+    shown = end;
+    if (shown < units.length) setTimeout(() => requestAnimationFrame(step), 45);
+  }
+  requestAnimationFrame(step);
+}
+
+document.getElementById('lang-select').addEventListener('change', (e) => {
+  curLang = e.target.value || 'main';
+  localStorage.setItem('auravoice_qr_lang', curLang);
+  syncLangDisplay();
+  clearLive();
+  if (window.speechSynthesis) window.speechSynthesis.cancel();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'set_lang', lang: curLang }));
+  }
+});
+
+function buildDiffHtml(oldText, newText) {
+  const norm = (w) => w.toLowerCase().replace(/[.,;:!?()"'“”‘’—–-]/g, '');
+  const oldSet = new Set(String(oldText || '').split(/\s+/).map(norm).filter(Boolean));
+  return String(newText || '').split(/\s+/).filter(Boolean).map(w => {
+    const k = norm(w);
+    return (k && !oldSet.has(k)) ? `<span class="w-upgraded">${esc(w)}</span>` : esc(w);
+  }).join(' ');
+}
+
+function getDirAttr(langCode) {
+  const code = langCode || curLang;
+  return RTL_LANGS.has(code) ? ' dir="rtl"' : '';
+}
+
+function parseTsSec(ts) {
+  const m = String(ts || '').trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+  if (!m) return null;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+}
+
+function createCardEl(it) {
+  const el = document.createElement('article');
+  el.className = `card ${it.is_refined ? 'refined' : ''}`;
+  el.dataset.id = String(it.id);
+  el.dataset.count = '1';
+  el.dataset.firstTs = it.timestamp || '';
+  el.dataset.lastTs = it.timestamp || '';
+  el.dataset.lastAt = String(Date.now());
+  el.dataset.lang = it.target_lang || curLang;
+  el.innerHTML = `
+    <div class="card-head">
+      <span class="card-time-wrap"><span class="spk-avatar">D</span><span class="spk-name">Diễn giả</span><span class="card-time">${esc(it.timestamp || '')}</span></span>
+      <span class="badge-slot">${it.is_refined ? '<span class="ref-tag">✦ Đã chuẩn hóa</span>' : ''}</span>
+    </div>
+    <div class="src"><span class="seg-src" data-sid="${esc(it.id)}">${esc(it.source_text)}</span></div>
+    <div class="card-divider"></div>
+    <div class="mt"${getDirAttr(it.target_lang)}><span class="seg-mt" data-sid="${esc(it.id)}" data-last-mt="${esc(it.translation || '')}">${esc(it.translation)}</span></div>`;
+  return el;
+}
+
+function showEmptyState() {
+  document.getElementById('cards').innerHTML = `
+    <div class="empty-card" data-empty="1">
+      <div class="empty-badge"><span class="status-dot" style="box-shadow:none"></span> Đã kết nối hội trường</div>
+      <div class="empty-title">Sẵn sàng nhận phụ đề</div>
+      <div class="empty-desc">Chọn ngôn ngữ bạn muốn đọc ở phía trên. Bản dịch trực tiếp sẽ hiển thị ngay khi diễn giả bắt đầu nói.</div>
+      <div class="empty-tip">Mẹo: Đeo tai nghe và chạm nút <b>Nghe</b> để nghe đọc tự động.</div>
+    </div>`;
+}
+
+function upsertCard(it, isLiveFinal) {
+  const box = document.getElementById('cards');
+  const empty = box.querySelector('[data-empty]');
+  if (empty) empty.remove();
+
+  const sid = String(it.id);
+  const escId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(sid) : sid.replace(/"/g, '\\"');
+  const existingMt = box.querySelector(`.seg-mt[data-sid="${escId}"]`);
+  if (existingMt) {
+    const card = existingMt.closest('.card');
+    if (card) card.style.minHeight = card.offsetHeight + 'px';
+    const prevMt = existingMt.dataset.lastMt || '';
+    const existingSrc = card ? card.querySelector(`.seg-src[data-sid="${escId}"]`) : null;
+    if (it.source_text && existingSrc) existingSrc.textContent = it.source_text;
+    if (it.translation && it.translation !== prevMt) {
+      existingMt.innerHTML = buildDiffHtml(prevMt, it.translation);
+      existingMt.dataset.lastMt = it.translation;
+    }
+    if (it.is_refined && card) {
+      card.classList.add('refined');
+      const bs = card.querySelector('.badge-slot');
+      if (bs) bs.innerHTML = '<span class="ref-tag">✦ Đã chuẩn hóa</span>';
+    }
+    if (autoFollow) pinToBottom();
+    if (card) setTimeout(() => { card.style.minHeight = ''; }, 1500);
+    return;
+  }
+
+  const lastCard = box.lastElementChild;
+  const targetLang = it.target_lang || curLang;
+  let canGroup = false;
+  if (lastCard && lastCard.classList.contains('card')) {
+    const curCount = Number(lastCard.dataset.count || 0);
+    const sameLang = (lastCard.dataset.lang || '') === targetLang;
+    const mtWrap = lastCard.querySelector('.mt');
+    const combinedLen = (mtWrap ? mtWrap.textContent.length : 0) + (it.translation || '').length;
+    let withinTime = true;
+    const t1 = parseTsSec(lastCard.dataset.lastTs);
+    const t2 = parseTsSec(it.timestamp);
+    if (t1 !== null && t2 !== null) {
+      const diff = t2 >= t1 ? (t2 - t1) : (86400 - t1 + t2);
+      withinTime = diff <= 20;
+    } else if (isLiveFinal && lastCard.dataset.lastAt) {
+      withinTime = (Date.now() - Number(lastCard.dataset.lastAt)) <= 20000;
+    }
+    canGroup = curCount > 0 && curCount < 3 && sameLang && combinedLen <= 320 && withinTime;
+  }
+
+  if (canGroup) {
+    box.querySelectorAll('.card.latest').forEach(c => { if (c !== lastCard) c.classList.remove('latest'); });
+    lastCard.classList.add('latest');
+    const srcWrap = lastCard.querySelector('.src');
+    if (srcWrap && it.source_text) {
+      const segSrc = document.createElement('span');
+      segSrc.className = 'seg-src';
+      segSrc.dataset.sid = sid;
+      segSrc.textContent = it.source_text;
+      if (srcWrap.childNodes.length) srcWrap.appendChild(document.createTextNode(' '));
+      srcWrap.appendChild(segSrc);
+    }
+    const mtWrap = lastCard.querySelector('.mt');
+    if (mtWrap) {
+      const segMt = document.createElement('span');
+      segMt.className = 'seg-mt';
+      segMt.dataset.sid = sid;
+      segMt.dataset.lastMt = it.translation || '';
+      if (mtWrap.childNodes.length) mtWrap.appendChild(document.createTextNode(' '));
+      mtWrap.appendChild(segMt);
+      if (isLiveFinal) glideTextInto(segMt, it.translation || '');
+      else segMt.textContent = it.translation || '';
+    }
+    lastCard.dataset.count = String(Number(lastCard.dataset.count || 1) + 1);
+    lastCard.dataset.lastAt = String(Date.now());
+    if (it.timestamp) {
+      lastCard.dataset.lastTs = it.timestamp;
+      const firstTs = lastCard.dataset.firstTs || it.timestamp;
+      const timeEl = lastCard.querySelector('.card-time');
+      if (timeEl) timeEl.textContent = firstTs === it.timestamp ? it.timestamp : `${firstTs} – ${it.timestamp}`;
+    }
+    if (it.is_refined) {
+      lastCard.classList.add('refined');
+      const bs = lastCard.querySelector('.badge-slot');
+      if (bs) bs.innerHTML = '<span class="ref-tag">✦ Đã chuẩn hóa</span>';
+    }
+    if (autoFollow) pinToBottom();
+    else if (isLiveFinal) document.getElementById('new-pill').classList.add('show');
+    if (isLiveFinal) speakIfEnabled(it.translation, it.target_lang);
+    return;
+  }
+
+  box.querySelectorAll('.card.latest').forEach(c => c.classList.remove('latest'));
+  const cardEl = createCardEl(it);
+  cardEl.classList.add('latest');
+  if (isLiveFinal) {
+    glideTextInto(cardEl.querySelector('.seg-mt'), it.translation || '');
+  }
+  box.append(cardEl);
+  isProgrammaticScroll = true;
+  while (box.children.length > 60) box.firstElementChild.remove();
+  if (autoFollow) pinToBottom();
+  else isProgrammaticScroll = false;
+  if (isLiveFinal) {
+    if (autoFollow) pinToBottom();
+    else document.getElementById('new-pill').classList.add('show');
+    speakIfEnabled(it.translation, it.target_lang);
+  }
+}
+
+const scEl = feedScrollEl();
+if (scEl) {
+  scEl.addEventListener('wheel', (e) => {
+    if (e.deltaY < -2) {
+      isProgrammaticScroll = false;
+      if (!isNearBottom()) autoFollow = false;
+    }
+  }, { passive: true });
+
+  scEl.addEventListener('scroll', () => {
+    if (isProgrammaticScroll) return;
+    const top = scEl.scrollTop;
+    if (isNearBottom()) {
+      autoFollow = true;
+      document.getElementById('new-pill').classList.remove('show');
+    } else if (top < lastScrollTop - 4) {
+      autoFollow = false;
+    }
+    lastScrollTop = top;
+  }, { passive: true });
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(() => {
+    if (autoFollow) pinToBottom();
+  });
+  if (scEl) ro.observe(scEl);
+  const cardsEl = document.getElementById('cards');
+  if (cardsEl) ro.observe(cardsEl);
+}
+
+function setConnState(connected) {
+  document.getElementById('conn-dot').classList.toggle('reconnecting', !connected);
+  document.getElementById('conn-title').textContent = connected ? 'Phụ đề trực tiếp' : 'Đang kết nối lại...';
+}
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws/audience?lang=${encodeURIComponent(curLang)}`);
+  ws.onopen = () => {
+    setConnState(true);
+    clearInterval(pingTimer);
+    pingTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping');
+    }, 25000);
+  };
+  ws.onmessage = (ev) => {
+    if (ev.data === 'pong') return;
+    const m = JSON.parse(ev.data);
+    if (m.type === 'history') {
+      const box = document.getElementById('cards');
+      box.innerHTML = '';
+      const arr = m.items || [];
+      if (!arr.length) { showEmptyState(); return; }
+      for (const it of arr) upsertCard(it, false);
+      pinToBottom();
+    } else if (m.type === 'cleared') {
+      clearLive();
+      showEmptyState();
+    } else if (m.type === 'live_end') {
+      clearLive();
+    } else if (m.type === 'asr_partial') {
+      const c = m.confirmed || '';
+      const t = m.tentative !== undefined ? m.tentative : (c ? '' : (m.text || ''));
+      liveSrcState =
+        (c ? esc(c) : '') + (c && t ? ' ' : '') +
+        (t ? `<span class="seg-tent">${esc(t)}</span>` : '');
+      renderLiveCard();
+    } else if (m.type === 'mt_stream') {
+      if (m.source_text && !liveSrcState) {
+        liveSrcState = esc(m.source_text);
+      }
+      const c = m.confirmed || '';
+      const t = m.tentative !== undefined ? m.tentative : (c ? '' : (m.translation || ''));
+      liveMtState =
+        (c ? esc(c) : '') + (c && t ? ' ' : '') +
+        (t ? `<span class="seg-tent">${esc(t)}</span>` : '') +
+        '<span class="pulse-dot"></span>';
+      renderLiveCard();
+    } else if (m.type === 'final') {
+      clearLive();
+      upsertCard(m, true);
+    } else if (m.type === 'refined') {
+      upsertCard({
+        id: m.id,
+        source_text: m.source_text,
+        translation: m.translation,
+        is_refined: true,
+        timestamp: m.timestamp,
+      }, false);
+    }
+  };
+  ws.onclose = () => {
+    setConnState(false);
+    clearInterval(pingTimer);
+    setTimeout(connect, 1500);
+  };
+}
+
+applyPrefs();
+showEmptyState();
+loadAllLanguages();
+connect();
+</script>
+</body>
+</html>

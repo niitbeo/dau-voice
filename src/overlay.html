@@ -1,0 +1,1364 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>AuraVoice — Màn Hình Chiếu</title>
+<style>
+  :root {
+    --bg: #090c12;
+    --header-bg: #0f131c;
+    --surface: #121722;
+    --surface-2: #19202e;
+    --seg-bg: #0a0d14;
+    --seg-active: #1f2737;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --shadow: 0 12px 36px rgba(0, 0, 0, 0.36);
+    --ink: #f8fafc;
+    --ink-2: #94a3b8;
+    --ink-muted: #64748b;
+    --mt-color: #f8fafc;
+    --tent-color: rgba(203, 213, 225, 0.54);
+    --accent: #f97316;
+    --accent-soft: rgba(249, 115, 22, 0.16);
+    --emerald: #34d399;
+    --mt-size: 42px;
+    --src-size: 20px;
+  }
+
+  body.light {
+    --bg: #eef2f7;
+    --header-bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f5f7fb;
+    --seg-bg: #eef2f7;
+    --seg-active: #ffffff;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    --ink: #0f172a;
+    --ink-2: #475569;
+    --ink-muted: #64748b;
+    --mt-color: #0f172a;
+    --tent-color: rgba(71, 85, 105, 0.56);
+    --accent: #ea580c;
+    --accent-soft: rgba(234, 88, 12, 0.11);
+    --emerald: #059669;
+  }
+
+  body.color-gold { --mt-color: #fde047; }
+  body.light.color-gold { --mt-color: #b45309; }
+  body.color-sky { --mt-color: #38bdf8; }
+  body.light.color-sky { --mt-color: #0369a1; }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    transition: background .2s ease, color .2s ease;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body.glass { background: transparent; }
+  body.glass #view-subtitle { justify-content: flex-end; }
+  body.glass .stage-card {
+    flex: 0 0 auto;
+    min-height: 180px;
+    justify-content: flex-end;
+    padding: 26px 38px;
+  }
+  body.glass .stage-card,
+  body.glass .ft-pane,
+  body.glass .split-shell,
+  body.glass .qr-dock {
+    background: rgba(10, 13, 20, 0.78);
+    backdrop-filter: blur(18px);
+    box-shadow: none;
+  }
+  body.light.glass .stage-card,
+  body.light.glass .ft-pane,
+  body.light.glass .split-shell,
+  body.light.glass .qr-dock {
+    background: rgba(255, 255, 255, 0.86);
+  }
+  body.present .body-shell { padding: 24px 28px; }
+  @media (max-width: 1120px) { .brand-mini { display: none; } }
+
+  /* ==================== CRISP TOP HEADER BAR ==================== */
+  .topbar {
+    height: 54px;
+    padding: 0 20px;
+    background: var(--header-bg);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-shrink: 0;
+    z-index: 30;
+    transition: transform .22s ease, opacity .22s ease;
+  }
+  body.present .topbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    transform: translateY(-100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+  body.present.hover-top .topbar,
+  body.present .topbar:hover {
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  body.present .footbar { display: none; }
+  button:focus { outline: none; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .top-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .brand-mini {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 14px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em;
+    white-space: nowrap;
+  }
+  .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+  /* Apple-style Segmented Control for Layout Modes */
+  .segmented {
+    display: inline-flex;
+    align-items: center;
+    background: var(--seg-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .segmented button {
+    height: 28px;
+    padding: 0 13px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .15s, color .15s, box-shadow .15s;
+  }
+  .segmented button:hover { color: var(--ink); }
+  .segmented button.active {
+    background: var(--seg-active);
+    color: var(--ink);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  }
+
+  .top-right { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; }
+
+  .ctrl-btn {
+    height: 32px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: border-color .15s, color .15s, background .15s;
+  }
+  .ctrl-btn:hover { color: var(--ink); border-color: var(--border-strong); }
+  .ctrl-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+  .stepper button {
+    height: 100%;
+    padding: 0 9px;
+    border: none;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .stepper button:hover { color: var(--ink); background: rgba(128,128,128,0.1); }
+  .stepper span {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    min-width: 28px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 3 Color Swatches */
+  .swatches {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  .swatch {
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    padding: 0;
+    transition: transform .15s, box-shadow .15s;
+  }
+  .swatch:hover { transform: scale(1.12); }
+  .swatch.active { box-shadow: 0 0 0 2px var(--header-bg), 0 0 0 3.5px var(--accent); }
+  .swatch.s-default { background: #f8fafc; border-color: #64748b; }
+  body.light .swatch.s-default { background: #0f172a; border-color: #0f172a; }
+  .swatch.s-gold { background: #eab308; }
+  .swatch.s-sky { background: #0284c7; }
+
+  /* More options popover */
+  .more-wrap { position: relative; }
+  .more-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 210px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    padding: 6px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 40;
+  }
+  .more-menu.open { display: flex; }
+  .more-menu button {
+    width: 100%;
+    text-align: left;
+    padding: 9px 11px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .more-menu button:hover { background: var(--surface-2); }
+  .more-check { color: var(--accent); font-weight: 700; }
+
+  /* ==================== MAIN STAGE + INTEGRATED QR DOCK (ZERO OVERLAP!) ==================== */
+  .body-shell {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: 1680px;
+    margin: 0 auto;
+    padding: 18px 22px 12px;
+    display: flex;
+    gap: 18px;
+    align-items: stretch;
+  }
+  .primary-area {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Integrated Right QR Side Dock — NEVER overlaps text or card borders! */
+  .qr-dock {
+    width: 224px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    padding: 20px 16px;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 12px;
+  }
+  .qr-dock.show { display: flex; }
+  .qr-dock-title { font-size: 13px; font-weight: 700; color: var(--ink); }
+  .qr-frame {
+    display: block;
+    text-decoration: none;
+    background: #ffffff;
+    padding: 10px;
+    border-radius: 14px;
+    border: 1px solid #e2e8f0;
+    transition: transform .15s ease;
+  }
+  .qr-frame:hover { transform: scale(1.02); }
+  .qr-frame img { width: 158px; height: 158px; display: block; }
+  .qr-dock-sub { font-size: 12px; color: var(--ink-2); line-height: 1.45; }
+  .qr-dock-count {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--emerald);
+    background: rgba(16, 185, 129, 0.12);
+    padding: 4px 11px;
+    border-radius: 999px;
+  }
+
+  /* Shared text styling */
+  .seg-conf { color: inherit; opacity: 1; }
+  .seg-tent { color: var(--tent-color); font-weight: 500; }
+  .pulse-dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent); margin-left: 8px; vertical-align: middle;
+    animation: softDot 1.3s ease-in-out infinite;
+  }
+  @keyframes softDot { 0%,100% { opacity: 0.25; transform: scale(0.84); } 50% { opacity: 1; transform: scale(1.06); } }
+  .w-glide { display: inline; animation: wordGlide 200ms ease-out both; }
+  @keyframes wordGlide { from { opacity: 0.22; } to { opacity: 1; } }
+  .w-upgraded { border-radius: 5px; animation: academicGlow 1.5s cubic-bezier(.22,1,.36,1) both; }
+  @keyframes academicGlow {
+    0%   { color: var(--emerald); background: rgba(16, 185, 129, 0.18); }
+    55%  { color: var(--emerald); background: rgba(16, 185, 129, 0.08); }
+    100% { color: inherit; background: transparent; }
+  }
+  @keyframes calmEnter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+  .view { display: none; flex: 1; min-height: 0; width: 100%; }
+  .view.active { display: flex; }
+
+  /* ==================== MODE 1: PHỤ ĐỀ (DIGNIFIED STAGE) ==================== */
+  #view-subtitle { flex-direction: column; }
+  body.mt-only .row-src, body.mt-only .live-src { display: none; }
+  .stage-card {
+    flex: 1;
+    min-height: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    padding: 42px 54px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 20px;
+    overflow: hidden;
+  }
+  .stage-card.is-empty { justify-content: center; align-items: center; text-align: center; }
+  .empty-state { max-width: 560px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .empty-badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 12px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; color: var(--ink-2);
+    margin-bottom: 4px;
+  }
+  .empty-title { font-size: 30px; font-weight: 700; color: var(--ink); letter-spacing: -0.025em; }
+  .empty-desc { font-size: 15px; color: var(--ink-2); line-height: 1.55; }
+
+  .lines { display: flex; flex-direction: column; justify-content: flex-end; gap: 20px; }
+  .cap-row {
+    animation: calmEnter 280ms cubic-bezier(.22,1,.36,1);
+    transition: opacity 360ms ease;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .cap-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .cap-row.older { opacity: 0.48; }
+  .cap-row.older .row-mt { font-size: calc(var(--mt-size) * 0.78); font-weight: 700; }
+  .cap-row.older .row-src { font-size: calc(var(--src-size) * 0.88); }
+  .cap-row.current { opacity: 1; }
+
+  .row-src { font-size: var(--src-size); color: var(--ink-2); line-height: 1.46; margin-bottom: 8px; font-weight: 500; white-space: pre-line; }
+  .row-mt { font-size: var(--mt-size); font-weight: 800; line-height: 1.28; color: var(--mt-color); letter-spacing: -0.02em; word-wrap: break-word; white-space: pre-line; }
+
+  .live-slot { display: none; padding-top: 14px; border-top: 1px dashed var(--border-strong); }
+  .live-slot.show { display: block; }
+  .live-src { font-size: calc(var(--src-size) * 0.94); line-height: 1.44; color: var(--ink-2); margin-bottom: 6px; text-wrap: balance; }
+  .live-mt { font-size: calc(var(--mt-size) * 0.92); font-weight: 700; line-height: 1.3; color: var(--mt-color); text-wrap: balance; }
+
+  /* ==================== MODE 2: TOÀN VĂN (FULL-TEXT PARAGRAPHS) ==================== */
+  #view-fulltext { flex-direction: column; }
+  .ft-grid {
+    flex: 1; min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+  .ft-grid.single { grid-template-columns: 1fr; }
+  .ft-pane {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .ft-head {
+    padding: 13px 22px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .ft-pane.tgt .ft-head { color: var(--emerald); }
+  .ft-scroll {
+    flex: 1; min-height: 0;
+    overflow-y: auto;
+    overflow-anchor: none;
+    padding: 24px 28px 40px;
+  }
+  .ft-para {
+    font-size: calc(var(--mt-size) * 0.72);
+    line-height: 1.56;
+    margin-bottom: 20px;
+    color: var(--mt-color);
+    font-weight: 600;
+    word-wrap: break-word;
+  }
+  .ft-pane.src .ft-para {
+    font-size: calc(var(--mt-size) * 0.6);
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+  .ft-empty { color: var(--ink-muted); font-size: 16px; padding-top: 8px; }
+
+  /* ==================== MODE 3: 2 CỘT TRÁI / PHẢI ==================== */
+  #view-split { flex-direction: column; }
+  .split-shell {
+    flex: 1; min-height: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .split-heads {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .split-head-cell { padding: 13px 24px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+  .split-head-cell.right { border-left: 1px solid var(--border); color: var(--emerald); }
+  .split-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 6px 0 36px; }
+  .split-row { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); animation: calmEnter 240ms ease; }
+  .split-row:last-child { border-bottom: none; }
+  .split-row.live { background: var(--accent-soft); }
+  .split-cell { padding: 16px 24px; line-height: 1.48; word-wrap: break-word; }
+  .split-cell.left { font-size: calc(var(--mt-size) * 0.58); color: var(--ink-2); font-weight: 500; }
+  .split-cell.right { border-left: 1px solid var(--border); font-size: calc(var(--mt-size) * 0.76); color: var(--mt-color); font-weight: 700; }
+
+  /* ==================== QUIET BOTTOM STATUS STRIP ==================== */
+  .footbar {
+    height: 34px;
+    padding: 0 24px;
+    font-size: 12px;
+    color: var(--ink-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  .foot-left { display: flex; align-items: center; gap: 8px; }
+  .live-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; }
+  .refined-pill { color: var(--emerald); font-weight: 600; }
+
+  .jump-btn {
+    position: fixed;
+    bottom: 44px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 26;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 999px;
+    padding: 8px 16px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    display: none;
+  }
+  .jump-btn.show { display: block; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="top-left">
+    <div class="brand-mini"><span class="brand-dot"></span> AuraVoice</div>
+    <div class="segmented" role="tablist" aria-label="Bố cục màn hình chiếu">
+      <button id="m-subtitle" onclick="setLayout('subtitle')">Phụ đề</button>
+      <button id="m-fulltext" onclick="setLayout('fulltext')">Toàn văn</button>
+      <button id="m-split" onclick="setLayout('split')">2 cột</button>
+    </div>
+  </div>
+
+  <div class="top-right">
+    <div class="stepper" title="Cỡ chữ">
+      <button onclick="resize(-4)" aria-label="Giảm cỡ chữ">A−</button>
+      <span id="fs-val">42</span>
+      <button onclick="resize(4)" aria-label="Tăng cỡ chữ">A+</button>
+    </div>
+
+    <button id="btn-lines" class="ctrl-btn" onclick="cycleLines()" title="Số câu hiển thị">2 dòng</button>
+    <button id="btn-bilingual" class="ctrl-btn" onclick="toggleBilingual()" title="Ẩn hoặc hiện ngôn ngữ gốc">Song ngữ</button>
+
+    <div class="swatches" title="Màu chữ bản dịch">
+      <button id="sw-0" class="swatch s-default" onclick="setColor(0)" aria-label="Màu chữ mặc định"></button>
+      <button id="sw-1" class="swatch s-gold" onclick="setColor(1)" aria-label="Chữ vàng"></button>
+      <button id="sw-2" class="swatch s-sky" onclick="setColor(2)" aria-label="Chữ xanh"></button>
+    </div>
+
+    <button id="btn-theme" class="ctrl-btn" onclick="toggleTheme()">Nền sáng</button>
+    <button id="btn-qr" class="ctrl-btn" onclick="toggleQr()">Mã QR</button>
+
+    <div class="more-wrap">
+      <button id="btn-more" class="ctrl-btn" onclick="toggleMoreMenu(event)">Tùy chọn ▾</button>
+      <div id="more-menu" class="more-menu">
+        <button onclick="toggleSmoothMode()">
+          <span id="lbl-smooth">Chạy mượt từng cụm</span>
+          <span id="chk-smooth" class="more-check">✓</span>
+        </button>
+        <button onclick="toggleGlass()">
+          <span>Nền trong suốt</span>
+          <span id="chk-glass" class="more-check"></span>
+        </button>
+        <button onclick="clearLocalDisplay()">
+          <span>Xóa màn hình</span>
+        </button>
+      </div>
+    </div>
+
+    <button id="btn-present" class="ctrl-btn" onclick="togglePresent()" title="Ẩn thanh điều khiển khi trình chiếu (ESC để hiện lại)">Trình chiếu</button>
+  </div>
+</header>
+
+<div class="body-shell">
+  <div class="primary-area">
+    <!-- MODE 1: PHỤ ĐỀ -->
+    <section id="view-subtitle" class="view">
+      <div id="stage-card" class="stage-card is-empty">
+        <div id="lines" class="lines">
+          <div class="empty-state" data-placeholder="1">
+            <div class="empty-badge"><span class="live-dot"></span> Màn hình chiếu trực tiếp</div>
+            <div class="empty-title">Sẵn sàng trình chiếu phụ đề</div>
+            <div class="empty-desc">Bản dịch trực tiếp sẽ hiển thị rõ nét tại đây ngay khi diễn giả bắt đầu nói.</div>
+          </div>
+        </div>
+        <div id="live-slot" class="live-slot">
+          <div id="live-src" class="live-src"></div>
+          <div id="live-mt" class="live-mt"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODE 2: TOÀN VĂN -->
+    <section id="view-fulltext" class="view">
+      <div id="ft-grid" class="ft-grid">
+        <div id="ft-src-pane" class="ft-pane src">
+          <div class="ft-head">
+            <span>Ngôn ngữ gốc</span>
+            <span id="ft-src-lang"></span>
+          </div>
+          <div id="ft-src-scroll" class="ft-scroll">
+            <div class="ft-empty">Đoạn văn gốc sẽ trôi liền mạch tại đây...</div>
+          </div>
+        </div>
+        <div class="ft-pane tgt">
+          <div class="ft-head">
+            <span>Bản dịch toàn văn</span>
+            <span id="ft-tgt-lang"></span>
+          </div>
+          <div id="ft-tgt-scroll" class="ft-scroll">
+            <div class="ft-empty">Bản dịch toàn văn sẽ trôi liền mạch tại đây...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODE 3: 2 CỘT TRÁI / PHẢI -->
+    <section id="view-split" class="view">
+      <div class="split-shell">
+        <div class="split-heads">
+          <div class="split-head-cell">Ngôn ngữ gốc <span id="sp-src-lang" style="font-weight:500;opacity:.75;margin-left:6px;"></span></div>
+          <div class="split-head-cell right">Bản dịch <span id="sp-tgt-lang" style="font-weight:500;opacity:.85;margin-left:6px;"></span></div>
+        </div>
+        <div id="split-scroll" class="split-scroll">
+          <div class="split-row" data-empty="1">
+            <div class="split-cell left" style="opacity:.6">Đang chờ lời nói của diễn giả...</div>
+            <div class="split-cell right" style="opacity:.6">Bản dịch song song sẽ hiển thị đồng bộ tại đây...</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- INTEGRATED QR SIDE DOCK (ZERO OVERLAP!) -->
+  <aside id="qr-dock" class="qr-dock">
+    <div class="qr-dock-title">Xem trên điện thoại</div>
+    <a class="qr-frame" href="/audience" target="_blank" title="Mở trang phụ đề khán giả">
+      <img src="/api/qr.svg" alt="Mã QR khán giả" />
+    </a>
+    <div class="qr-dock-sub">Quét mã QR để chọn ngôn ngữ phụ đề riêng</div>
+    <div id="qr-dock-count" class="qr-dock-count">0 đang tham gia</div>
+  </aside>
+</div>
+
+<button id="jump-btn" class="jump-btn" onclick="scrollAllToBottom()">↓ Về đoạn mới nhất</button>
+
+<footer class="footbar">
+  <div class="foot-left">
+    <span class="live-dot"></span>
+    <span id="conn-label">Đang phát trực tiếp</span>
+    <span id="pair-label" style="opacity:.75;"></span>
+  </div>
+  <span id="meta"></span>
+</footer>
+
+<script>
+const esc = (s) => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let layoutMode = localStorage.getItem('av_led_layout') || 'fulltext';
+let fs = Number(localStorage.getItem('av_led_fs')) || 42;
+let maxLines = Number(localStorage.getItem('av_led_lines')) || 2;
+let mtOnly = localStorage.getItem('av_led_mtonly') === '1';
+let calmStaticMode = localStorage.getItem('av_led_static') === '1';
+let colorIdx = Number(localStorage.getItem('av_led_color')) || 0;
+let isLight = localStorage.getItem('av_led_light') === '1';
+let showQr = localStorage.getItem('av_led_qr') === '1';
+let isGlass = false;
+let isPresent = false;
+let presentArmed = false;
+
+let langMap = {};
+let allEntries = [];
+let liveState = { srcConf: '', srcTent: '', mtConf: '', mtTent: '', active: false };
+let activeGlideCancel = null;
+let userScrolledUp = false;
+let overlayProgScroll = false;
+
+function langLabel(code) {
+  if (!code || code === 'auto') return 'Tự nhận diện';
+  return langMap[code] || code;
+}
+
+function applyPrefs() {
+  document.documentElement.style.setProperty('--mt-size', fs + 'px');
+  document.documentElement.style.setProperty('--src-size', Math.round(fs * 0.46) + 'px');
+  document.getElementById('fs-val').textContent = String(fs);
+
+  document.body.classList.toggle('mt-only', mtOnly);
+  document.body.classList.toggle('light', isLight);
+  document.body.classList.toggle('glass', isGlass);
+  document.body.classList.toggle('present', isPresent);
+  document.body.classList.remove('color-gold', 'color-sky');
+  if (colorIdx === 1) document.body.classList.add('color-gold');
+  if (colorIdx === 2) document.body.classList.add('color-sky');
+
+  [0, 1, 2].forEach(i => document.getElementById(`sw-${i}`).classList.toggle('active', colorIdx === i));
+  ['subtitle', 'fulltext', 'split'].forEach(m => {
+    document.getElementById(`view-${m}`).classList.toggle('active', layoutMode === m);
+    document.getElementById(`m-${m}`).classList.toggle('active', layoutMode === m);
+  });
+
+  document.getElementById('ft-grid').classList.toggle('single', mtOnly);
+  document.getElementById('ft-src-pane').style.display = mtOnly ? 'none' : 'flex';
+
+  document.getElementById('btn-lines').style.display = layoutMode === 'subtitle' ? 'inline-flex' : 'none';
+  document.getElementById('btn-lines').textContent = `${maxLines} dòng`;
+
+  const biBtn = document.getElementById('btn-bilingual');
+  biBtn.style.display = layoutMode === 'split' ? 'none' : 'inline-flex';
+  biBtn.textContent = mtOnly ? 'Chỉ bản dịch' : 'Song ngữ';
+  biBtn.classList.toggle('active', mtOnly);
+
+  document.getElementById('btn-theme').textContent = isLight ? 'Nền tối' : 'Nền sáng';
+  document.getElementById('btn-qr').classList.toggle('active', showQr);
+  document.getElementById('qr-dock').classList.toggle('show', showQr);
+  const presBtn = document.getElementById('btn-present');
+  presBtn.classList.toggle('active', isPresent);
+  presBtn.textContent = isPresent ? 'Thoát chiếu' : 'Trình chiếu';
+
+  document.getElementById('chk-smooth').textContent = calmStaticMode ? '' : '✓';
+  document.getElementById('chk-glass').textContent = isGlass ? '✓' : '';
+
+  if (calmStaticMode) clearLiveVisuals();
+  renderAllViews(false);
+  requestAnimationFrame(rebalanceSubtitleRows);
+}
+
+let resizeBalanceTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeBalanceTimer);
+  resizeBalanceTimer = setTimeout(rebalanceSubtitleRows, 120);
+});
+
+function setLayout(mode) {
+  layoutMode = mode;
+  localStorage.setItem('av_led_layout', mode);
+  userScrolledUp = false;
+  document.getElementById('jump-btn').classList.remove('show');
+  applyPrefs();
+  scrollAllToBottom();
+}
+function resize(d) { fs = Math.max(22, Math.min(96, fs + d)); localStorage.setItem('av_led_fs', String(fs)); applyPrefs(); }
+function cycleLines() { maxLines = maxLines >= 3 ? 1 : maxLines + 1; localStorage.setItem('av_led_lines', String(maxLines)); applyPrefs(); }
+function toggleBilingual() { mtOnly = !mtOnly; localStorage.setItem('av_led_mtonly', mtOnly ? '1' : '0'); applyPrefs(); }
+function setColor(i) { colorIdx = i; localStorage.setItem('av_led_color', String(i)); applyPrefs(); }
+function toggleTheme() { isLight = !isLight; localStorage.setItem('av_led_light', isLight ? '1' : '0'); applyPrefs(); }
+function toggleQr() { showQr = !showQr; localStorage.setItem('av_led_qr', showQr ? '1' : '0'); applyPrefs(); }
+function toggleSmoothMode() { calmStaticMode = !calmStaticMode; localStorage.setItem('av_led_static', calmStaticMode ? '1' : '0'); closeMoreMenu(); applyPrefs(); }
+function toggleGlass() { isGlass = !isGlass; closeMoreMenu(); applyPrefs(); }
+function togglePresent() {
+  isPresent = !isPresent;
+  presentArmed = false;
+  closeMoreMenu();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  document.body.classList.remove('hover-top');
+  applyPrefs();
+}
+
+function toggleMoreMenu(ev) {
+  ev.stopPropagation();
+  document.getElementById('more-menu').classList.toggle('open');
+}
+function closeMoreMenu() { document.getElementById('more-menu').classList.remove('open'); }
+document.addEventListener('click', closeMoreMenu);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    closeMoreMenu();
+    if (isPresent) { isPresent = false; applyPrefs(); }
+  }
+});
+window.addEventListener('mousemove', (e) => {
+  if (!isPresent) return;
+  if (!presentArmed) {
+    if (e.clientY > 72) presentArmed = true;
+    return;
+  }
+  document.body.classList.toggle('hover-top', e.clientY <= 58);
+});
+
+function clearLocalDisplay() {
+  closeMoreMenu();
+  allEntries = [];
+  clearLiveVisuals();
+  document.getElementById('split-scroll').innerHTML = '';
+  renderAllViews(false);
+}
+
+function renderConfirmedPair(confirmed, tentative, fallbackFull) {
+  const c = (confirmed || '').trim();
+  const t = tentative !== undefined ? String(tentative || '').trim() : (c ? '' : String(fallbackFull || '').trim());
+  let html = '';
+  if (c) html += `<span class="seg-conf">${esc(c)}</span>`;
+  if (c && t) html += ' ';
+  if (t) html += `<span class="seg-tent">${esc(t)}</span>`;
+  return html;
+}
+
+const CJK_WIDTH_RE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/;
+const CJK_ATTACH_PUNCT_RE = /^[，。！？；：、,.!?;:」』）】》”’\])]$/;
+const CLAUSE_BREAK_RE = /[,;:—–.!?，；：、。！？]$/;
+const CLAUSE_STARTERS = new Set([
+  'and','but','or','so','because','when','while','where','which','that','with','for','as','if','though','however',
+  'và','nhưng','nên','vì','để','mà','khi','nếu','tuy','hoặc','rằng','trong','với','theo','bởi','cũng'
+]);
+const DANGLING_TAILS = new Set([
+  'a','an','the','to','of','in','on','at','for','with','by',
+  'và','của','các','những','một','để','là','ở','tại','về','từ'
+]);
+
+function isCjkChar(ch) {
+  return CJK_WIDTH_RE.test(ch);
+}
+
+function visualCharWidth(ch) {
+  if (isCjkChar(ch)) return 1.75;
+  if (/\s/.test(ch)) return 0.5;
+  if ('iIl1.,;:\'"|!()[]'.includes(ch)) return 0.55;
+  if (ch >= 'A' && ch <= 'Z') return 1.15;
+  return 1.0;
+}
+
+function visualWidth(str) {
+  let w = 0;
+  for (const ch of String(str || '')) w += visualCharWidth(ch);
+  return w;
+}
+
+function getSubtitleLineBudget(el) {
+  const stageW =
+    (el && el.clientWidth) ||
+    (document.getElementById('lines') && document.getElementById('lines').clientWidth) ||
+    Math.max(480, window.innerWidth - (showQr ? 380 : 160));
+  const fontSize = el ? (parseFloat(getComputedStyle(el).fontSize) || fs) : fs;
+  return Math.max(18, Math.floor((stageW * 0.94) / (fontSize * 0.57)));
+}
+
+function tokenizeForBalance(cleanText) {
+  const chars = Array.from(cleanText);
+  let nonSpace = 0, cjkCount = 0, spaceCount = 0;
+  for (const ch of chars) {
+    if (ch === ' ') spaceCount++;
+    else {
+      nonSpace++;
+      if (isCjkChar(ch)) cjkCount++;
+    }
+  }
+  const isCjkMode = nonSpace > 0 && (cjkCount / nonSpace > 0.30) && (spaceCount / nonSpace < 0.10);
+  if (!isCjkMode) {
+    return { tokens: cleanText.split(/\s+/).filter(Boolean), joiner: ' ' };
+  }
+  const tokens = [];
+  let i = 0;
+  while (i < chars.length) {
+    const ch = chars[i];
+    if (ch === ' ') { i++; continue; }
+    let tok = ch;
+    if (!isCjkChar(ch) && !CJK_ATTACH_PUNCT_RE.test(ch)) {
+      while (i + 1 < chars.length && chars[i + 1] !== ' ' && !isCjkChar(chars[i + 1]) && !CJK_ATTACH_PUNCT_RE.test(chars[i + 1])) {
+        tok += chars[++i];
+      }
+    }
+    if (CJK_ATTACH_PUNCT_RE.test(tok) && tokens.length > 0) {
+      tokens[tokens.length - 1] += tok;
+    } else {
+      tokens.push(tok);
+    }
+    i++;
+  }
+  return { tokens, joiner: '' };
+}
+
+function stripEdgePunct(tok) {
+  return String(tok || '').toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+}
+
+function solveBalancedPartition(tokens, joiner, numLines, maxUnits, enforceCap) {
+  const n = tokens.length;
+  const joinW = visualWidth(joiner);
+  const pref = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) pref[i + 1] = pref[i] + visualWidth(tokens[i]);
+  const lineWidth = (start, end) => (pref[end] - pref[start]) + Math.max(0, end - start - 1) * joinW;
+  const targetW = lineWidth(0, n) / numLines;
+  const hardCap = maxUnits * 1.12;
+
+  const dp = Array.from({ length: numLines + 1 }, () => new Float64Array(n + 1).fill(Infinity));
+  const parent = Array.from({ length: numLines + 1 }, () => new Int32Array(n + 1).fill(-1));
+  dp[0][0] = 0;
+
+  for (let k = 1; k <= numLines; k++) {
+    const minEnd = k === numLines ? n : k;
+    const maxEnd = n - (numLines - k);
+    for (let end = minEnd; end <= maxEnd; end++) {
+      for (let start = k - 1; start < end; start++) {
+        if (!Number.isFinite(dp[k - 1][start])) continue;
+        const lw = lineWidth(start, end);
+        if (enforceCap && (end - start > 1) && lw > hardCap) continue;
+
+        let cost = dp[k - 1][start] + Math.pow(lw - targetW, 2);
+        if ((k === numLines || k === 1) && (end - start === 1) && lw < Math.min(10, targetW * 0.45)) {
+          cost += 900;
+        }
+        if (numLines === 2 && k === 1 && lw > targetW * 1.08) {
+          cost += 12;
+        }
+        if (k > 1) {
+          const prevTok = tokens[start - 1];
+          const nextTok = tokens[start];
+          if (CLAUSE_BREAK_RE.test(prevTok)) cost -= 80;
+          if (CLAUSE_STARTERS.has(stripEdgePunct(nextTok))) cost -= 30;
+          if (DANGLING_TAILS.has(stripEdgePunct(prevTok))) cost += 45;
+        }
+        if (cost < dp[k][end]) {
+          dp[k][end] = cost;
+          parent[k][end] = start;
+        }
+      }
+    }
+  }
+  if (!Number.isFinite(dp[numLines][n])) return null;
+  const lines = new Array(numLines);
+  let cur = n;
+  for (let k = numLines; k >= 1; k--) {
+    const start = parent[k][cur];
+    lines[k - 1] = tokens.slice(start, cur).join(joiner);
+    cur = start;
+  }
+  return lines.join('\n');
+}
+
+function balanceSubtitleLines(rawText, maxUnits) {
+  const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const totalW = visualWidth(clean);
+  const { tokens, joiner } = tokenizeForBalance(clean);
+  if (totalW <= maxUnits || tokens.length <= 1) return clean;
+  const numLines = Math.min(tokens.length, Math.max(2, Math.ceil(totalW / maxUnits)));
+  if (numLines <= 1) return clean;
+  return (
+    solveBalancedPartition(tokens, joiner, numLines, maxUnits, true) ||
+    solveBalancedPartition(tokens, joiner, numLines, maxUnits, false) ||
+    clean
+  );
+}
+
+function formatBalancedSubtitle(el, rawText) {
+  return balanceSubtitleLines(rawText, getSubtitleLineBudget(el));
+}
+
+function buildWordDiffHtml(oldText, newText) {
+  const norm = (w) => w.toLowerCase().replace(/[.,;:!?()"'“”‘’—–-]/g, '');
+  const oldSet = new Set(String(oldText || '').split(/\s+/).map(norm).filter(Boolean));
+  return String(newText || '').split('\n').map(line =>
+    line.split(/\s+/).filter(Boolean).map(w => {
+      const k = norm(w);
+      return (k && !oldSet.has(k)) ? `<span class="w-upgraded">${esc(w)}</span>` : esc(w);
+    }).join(' ')
+  ).join('<br>');
+}
+
+function clearLiveVisuals() {
+  liveState = { srcConf: '', srcTent: '', mtConf: '', mtTent: '', active: false };
+  document.getElementById('live-slot').classList.remove('show');
+  document.getElementById('live-src').innerHTML = '';
+  document.getElementById('live-mt').innerHTML = '';
+  const liveFtSrc = document.getElementById('ft-live-src');
+  const liveFtTgt = document.getElementById('ft-live-tgt');
+  if (liveFtSrc) liveFtSrc.innerHTML = '';
+  if (liveFtTgt) liveFtTgt.innerHTML = '';
+  const liveSp = document.getElementById('split-live-row');
+  if (liveSp) liveSp.remove();
+}
+
+function pinElBottom(el) {
+  if (!el) return;
+  overlayProgScroll = true;
+  el.scrollTop = el.scrollHeight;
+  requestAnimationFrame(() => {
+    if (!userScrolledUp) el.scrollTop = el.scrollHeight;
+    overlayProgScroll = false;
+  });
+}
+
+function isNearBottom(el) { return !el || (el.scrollHeight - el.scrollTop - el.clientHeight) < 80; }
+function scrollAllToBottom() {
+  userScrolledUp = false;
+  document.getElementById('jump-btn').classList.remove('show');
+  ['ft-src-scroll', 'ft-tgt-scroll', 'split-scroll'].forEach(id => {
+    pinElBottom(document.getElementById(id));
+  });
+}
+['ft-src-scroll', 'ft-tgt-scroll', 'split-scroll'].forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener('scroll', () => {
+    if (overlayProgScroll) return;
+    const atBottom = isNearBottom(el);
+    userScrolledUp = !atBottom;
+    document.getElementById('jump-btn').classList.toggle('show', userScrolledUp && layoutMode !== 'subtitle');
+  });
+});
+
+function buildParagraphs(list) {
+  const paras = [];
+  let cur = null;
+  for (const e of list) {
+    const wc = (e.translation || '').split(/\s+/).filter(Boolean).length;
+    if (!cur || cur.items.length >= 3 || cur.words >= 75) {
+      cur = { items: [e], words: wc };
+      paras.push(cur);
+    } else {
+      cur.items.push(e);
+      cur.words += wc;
+    }
+  }
+  return paras;
+}
+
+function renderSubtitleView(animateLatest) {
+  const card = document.getElementById('stage-card');
+  const container = document.getElementById('lines');
+  if (!allEntries.length && !liveState.active) {
+    card.classList.add('is-empty');
+    container.innerHTML = `
+      <div class="empty-state" data-placeholder="1">
+        <div class="empty-badge"><span class="live-dot"></span> Màn hình chiếu trực tiếp</div>
+        <div class="empty-title">Sẵn sàng trình chiếu phụ đề</div>
+        <div class="empty-desc">Bản dịch trực tiếp sẽ hiển thị rõ nét tại đây ngay khi diễn giả bắt đầu nói.</div>
+      </div>`;
+    return;
+  }
+  card.classList.remove('is-empty');
+  const ph = container.querySelector('[data-placeholder]');
+  if (ph) ph.remove();
+  const visible = allEntries.slice(-maxLines);
+  const visibleIds = new Set(visible.map(e => String(e.id)));
+  Array.from(container.querySelectorAll('.cap-row')).forEach(el => {
+    if (!visibleIds.has(el.dataset.id)) el.remove();
+  });
+  visible.forEach((entry, idx) => {
+    const isCurrent = idx === visible.length - 1;
+    let row = container.querySelector(`.cap-row[data-id="${entry.id}"]`);
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'cap-row';
+      row.dataset.id = String(entry.id);
+      const rawSrc = entry.refined_source || entry.source_text || '';
+      const rawMt = entry.translation || '';
+      row.dataset.rawSrc = rawSrc;
+      row.dataset.rawMt = rawMt;
+      row.dataset.lastMt = rawMt;
+      row.innerHTML = `<div class="row-src"></div><div class="row-mt"></div>`;
+      container.appendChild(row);
+      const srcEl = row.querySelector('.row-src');
+      const mtEl = row.querySelector('.row-mt');
+      srcEl.textContent = formatBalancedSubtitle(srcEl, rawSrc);
+      const balancedMt = formatBalancedSubtitle(mtEl, rawMt);
+      if (animateLatest && isCurrent && !calmStaticMode) glideTextInto(mtEl, balancedMt);
+      else mtEl.textContent = balancedMt;
+    }
+    row.classList.toggle('current', isCurrent);
+    row.classList.toggle('older', !isCurrent);
+  });
+}
+
+function rebalanceSubtitleRows() {
+  if (layoutMode !== 'subtitle') return;
+  if (activeGlideCancel) { activeGlideCancel(); activeGlideCancel = null; }
+  document.querySelectorAll('#lines .cap-row').forEach(row => {
+    const srcEl = row.querySelector('.row-src');
+    const mtEl = row.querySelector('.row-mt');
+    const rawSrc = row.dataset.rawSrc || '';
+    const rawMt = row.dataset.rawMt || '';
+    if (srcEl) srcEl.textContent = formatBalancedSubtitle(srcEl, rawSrc);
+    if (mtEl) mtEl.textContent = formatBalancedSubtitle(mtEl, rawMt);
+  });
+}
+
+function glideTextInto(el, fullText) {
+  if (activeGlideCancel) { activeGlideCancel(); activeGlideCancel = null; }
+  const textStr = String(fullText || '');
+  const tokens = [];
+  textStr.split('\n').forEach((line, lineIdx) => {
+    const lineWords = line.split(/\s+/).filter(Boolean);
+    lineWords.forEach((w, wordIdx) => {
+      tokens.push({ text: w, brBefore: lineIdx > 0 && wordIdx === 0, spaceBefore: wordIdx > 0 });
+    });
+  });
+  if (tokens.length <= 5) { el.textContent = textStr; return; }
+  let cancelled = false, shown = 0;
+  const stepSize = Math.max(2, Math.ceil(tokens.length / 7));
+  el.textContent = '';
+  function tick() {
+    if (cancelled) return;
+    const nextEnd = Math.min(tokens.length, shown + stepSize);
+    const chunk = tokens.slice(shown, nextEnd).map(t => (t.brBefore ? '\n' : (t.spaceBefore ? ' ' : '')) + t.text).join('');
+    const span = document.createElement('span');
+    span.className = 'w-glide';
+    span.textContent = chunk;
+    el.appendChild(span);
+    shown = nextEnd;
+    if (shown < tokens.length) setTimeout(() => requestAnimationFrame(tick), 34);
+    else activeGlideCancel = null;
+  }
+  activeGlideCancel = () => { cancelled = true; el.textContent = textStr; };
+  requestAnimationFrame(tick);
+}
+
+function renderFullTextView(upgradedId, prevMtForDiff) {
+  const srcBox = document.getElementById('ft-src-scroll');
+  const tgtBox = document.getElementById('ft-tgt-scroll');
+  if (!allEntries.length && !liveState.active) {
+    srcBox.innerHTML = '<div class="ft-empty">Đoạn văn gốc sẽ trôi liền mạch tại đây...</div>';
+    tgtBox.innerHTML = '<div class="ft-empty">Bản dịch toàn văn sẽ trôi liền mạch tại đây...</div>';
+    return;
+  }
+  const paras = buildParagraphs(allEntries);
+  const srcHtml = paras.map((p, pi) => {
+    const isLast = pi === paras.length - 1;
+    const body = p.items.map(e => `<span data-ft-src="${e.id}">${esc(e.refined_source || e.source_text)}</span>`).join(' ');
+    return `<div class="ft-para">${body}${isLast ? ' <span id="ft-live-src"></span>' : ''}</div>`;
+  }).join('') + (!paras.length ? '<div class="ft-para"><span id="ft-live-src"></span></div>' : '');
+
+  const tgtHtml = paras.map((p, pi) => {
+    const isLast = pi === paras.length - 1;
+    const body = p.items.map(e => {
+      const inner = (upgradedId && e.id === upgradedId && prevMtForDiff)
+        ? buildWordDiffHtml(prevMtForDiff, e.translation)
+        : esc(e.translation);
+      return `<span data-ft-tgt="${e.id}">${inner}</span>`;
+    }).join(' ');
+    return `<div class="ft-para">${body}${isLast ? ' <span id="ft-live-tgt"></span>' : ''}</div>`;
+  }).join('') + (!paras.length ? '<div class="ft-para"><span id="ft-live-tgt"></span></div>' : '');
+
+  srcBox.innerHTML = srcHtml;
+  tgtBox.innerHTML = tgtHtml;
+  paintLiveIntoFullText();
+  if (!userScrolledUp) {
+    pinElBottom(srcBox);
+    pinElBottom(tgtBox);
+  }
+}
+
+function renderSplitView(upgradedId, prevMtForDiff) {
+  const box = document.getElementById('split-scroll');
+  if (!allEntries.length && !liveState.active) {
+    box.innerHTML = `
+      <div class="split-row" data-empty="1">
+        <div class="split-cell left" style="opacity:.6">Đang chờ lời nói của diễn giả...</div>
+        <div class="split-cell right" style="opacity:.6">Bản dịch song song sẽ hiển thị đồng bộ tại đây...</div>
+      </div>`;
+    return;
+  }
+  const empty = box.querySelector('[data-empty]');
+  if (empty) empty.remove();
+  const liveRow = document.getElementById('split-live-row');
+  if (liveRow) liveRow.remove();
+
+  const validIds = new Set(allEntries.map(e => String(e.id)));
+  Array.from(box.querySelectorAll('.split-row[data-id]')).forEach(el => {
+    if (!validIds.has(el.dataset.id)) el.remove();
+  });
+
+  for (const e of allEntries) {
+    let row = box.querySelector(`.split-row[data-id="${e.id}"]`);
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'split-row';
+      row.dataset.id = String(e.id);
+      row.innerHTML = `<div class="split-cell left"></div><div class="split-cell right"></div>`;
+      row.querySelector('.left').textContent = e.refined_source || e.source_text || '';
+      row.querySelector('.right').textContent = e.translation || '';
+      box.appendChild(row);
+    } else if (upgradedId && e.id === upgradedId) {
+      row.querySelector('.left').textContent = e.refined_source || e.source_text || '';
+      row.querySelector('.right').innerHTML = prevMtForDiff
+        ? buildWordDiffHtml(prevMtForDiff, e.translation)
+        : esc(e.translation);
+    }
+  }
+  paintLiveIntoSplit();
+  if (!userScrolledUp) pinElBottom(box);
+}
+
+function paintLiveIntoFullText() {
+  if (calmStaticMode || !liveState.active) return;
+  const srcEl = document.getElementById('ft-live-src');
+  const tgtEl = document.getElementById('ft-live-tgt');
+  if (srcEl && (liveState.srcConf || liveState.srcTent)) {
+    srcEl.innerHTML = renderConfirmedPair(liveState.srcConf, liveState.srcTent, '') + '<span class="pulse-dot"></span>';
+  }
+  if (tgtEl && (liveState.mtConf || liveState.mtTent)) {
+    tgtEl.innerHTML = renderConfirmedPair(liveState.mtConf, liveState.mtTent, '') + '<span class="pulse-dot"></span>';
+  }
+  if (!userScrolledUp) {
+    pinElBottom(document.getElementById('ft-src-scroll'));
+    pinElBottom(document.getElementById('ft-tgt-scroll'));
+  }
+}
+
+function paintLiveIntoSplit() {
+  if (calmStaticMode || !liveState.active) return;
+  const box = document.getElementById('split-scroll');
+  const empty = box.querySelector('[data-empty]');
+  if (empty) empty.remove();
+  let row = document.getElementById('split-live-row');
+  if (!row) {
+    row = document.createElement('div');
+    row.id = 'split-live-row';
+    row.className = 'split-row live';
+    row.innerHTML = `<div class="split-cell left"></div><div class="split-cell right"></div>`;
+    box.appendChild(row);
+  }
+  if (liveState.srcConf || liveState.srcTent) {
+    row.querySelector('.left').innerHTML = renderConfirmedPair(liveState.srcConf, liveState.srcTent, '') + '<span class="pulse-dot"></span>';
+  }
+  if (liveState.mtConf || liveState.mtTent) {
+    row.querySelector('.right').innerHTML = renderConfirmedPair(liveState.mtConf, liveState.mtTent, '') + '<span class="pulse-dot"></span>';
+  }
+  if (!userScrolledUp) pinElBottom(box);
+}
+
+function paintLiveSlot() {
+  if (calmStaticMode || !liveState.active) return;
+  if (layoutMode === 'subtitle') {
+    const card = document.getElementById('stage-card');
+    card.classList.remove('is-empty');
+    const ph = document.querySelector('#lines [data-placeholder]');
+    if (ph) ph.remove();
+    document.getElementById('live-slot').classList.add('show');
+    if (liveState.srcConf || liveState.srcTent) {
+      document.getElementById('live-src').innerHTML = renderConfirmedPair(liveState.srcConf, liveState.srcTent, '') + '<span class="pulse-dot"></span>';
+    }
+    if (liveState.mtConf || liveState.mtTent) {
+      document.getElementById('live-mt').innerHTML = renderConfirmedPair(liveState.mtConf, liveState.mtTent, '') + '<span class="pulse-dot"></span>';
+    }
+  } else if (layoutMode === 'fulltext') {
+    if (!document.getElementById('ft-live-src')) renderFullTextView();
+    else paintLiveIntoFullText();
+  } else if (layoutMode === 'split') {
+    paintLiveIntoSplit();
+  }
+}
+
+function renderAllViews(animateLatest, upgradedId, prevMtForDiff) {
+  renderSubtitleView(animateLatest);
+  renderFullTextView(upgradedId, prevMtForDiff);
+  renderSplitView(upgradedId, prevMtForDiff);
+}
+
+function updateLangHeaders(settings) {
+  if (!settings) return;
+  const s = langLabel(settings.source_lang);
+  const t = langLabel(settings.target_lang);
+  document.getElementById('ft-src-lang').textContent = s;
+  document.getElementById('ft-tgt-lang').textContent = t;
+  document.getElementById('sp-src-lang').textContent = `(${s})`;
+  document.getElementById('sp-tgt-lang').textContent = `(${t})`;
+  document.getElementById('pair-label').textContent = `· ${s} → ${t}`;
+}
+
+async function hydrateInitial() {
+  try {
+    const [h, langs] = await Promise.all([
+      fetch('/api/health').then(r => r.json()),
+      fetch('/api/languages').then(r => r.json()),
+    ]);
+    for (const l of (langs.languages || [])) langMap[l.code] = l.label_vi;
+    updateLangHeaders(h.settings);
+    document.getElementById('qr-dock-count').textContent = `${h.audience_total || 0} đang tham gia`;
+    allEntries = (h.history || []).slice(-60);
+    renderAllViews(false);
+    scrollAllToBottom();
+  } catch (_) {}
+}
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws/studio`);
+  ws.onopen = () => { document.getElementById('conn-label').textContent = 'Đang phát trực tiếp'; };
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'audience_stats') {
+      document.getElementById('qr-dock-count').textContent = `${m.total || 0} đang tham gia`;
+      return;
+    }
+    if (m.type === 'status' && m.settings) {
+      updateLangHeaders(m.settings);
+      if (m.settings.running === false) {
+        clearLiveVisuals();
+        if (!allEntries.length) renderAllViews(false);
+      }
+      return;
+    }
+    if (m.type === 'cleared') {
+      allEntries = [];
+      clearLiveVisuals();
+      document.getElementById('split-scroll').innerHTML = '';
+      renderAllViews(false);
+      return;
+    }
+    if (m.type === 'asr_partial') {
+      if (calmStaticMode) return;
+      liveState.active = true;
+      liveState.srcConf = m.confirmed || '';
+      liveState.srcTent = m.tentative !== undefined ? m.tentative : (liveState.srcConf ? '' : (m.text || ''));
+      paintLiveSlot();
+      return;
+    }
+    if (m.type === 'mt_stream') {
+      if (calmStaticMode) return;
+      liveState.active = true;
+      if (m.source_text && !liveState.srcConf && !liveState.srcTent) liveState.srcConf = m.source_text;
+      liveState.mtConf = m.confirmed || '';
+      liveState.mtTent = m.tentative !== undefined ? m.tentative : (liveState.mtConf ? '' : (m.translation || ''));
+      paintLiveSlot();
+      return;
+    }
+    if (m.type === 'final') {
+      clearLiveVisuals();
+      const idx = allEntries.findIndex(x => x.id === m.entry.id);
+      if (idx >= 0) allEntries[idx] = m.entry;
+      else allEntries.push(m.entry);
+      if (allEntries.length > 60) allEntries.shift();
+      renderAllViews(true);
+      document.getElementById('meta').textContent = '';
+      return;
+    }
+    if (m.type === 'refined' && m.update_led && m.entry.refine_changed) {
+      const idx = allEntries.findIndex(x => x.id === m.entry.id);
+      const prevMt = idx >= 0 ? (allEntries[idx].translation || '') : '';
+      if (idx >= 0) allEntries[idx] = m.entry;
+      const subRow = document.querySelector(`.cap-row[data-id="${m.entry.id}"]`);
+      if (subRow) {
+        if (activeGlideCancel) { activeGlideCancel(); activeGlideCancel = null; }
+        subRow.style.minHeight = subRow.offsetHeight + 'px';
+        const srcEl = subRow.querySelector('.row-src');
+        const mtEl = subRow.querySelector('.row-mt');
+        if (m.entry.refined_source) {
+          subRow.dataset.rawSrc = m.entry.refined_source;
+          srcEl.textContent = formatBalancedSubtitle(srcEl, m.entry.refined_source);
+        }
+        subRow.dataset.rawMt = m.entry.translation;
+        const balancedMt = formatBalancedSubtitle(mtEl, m.entry.translation);
+        mtEl.innerHTML = buildWordDiffHtml(prevMt, balancedMt);
+        subRow.dataset.lastMt = m.entry.translation;
+        setTimeout(() => { subRow.style.minHeight = ''; }, 1600);
+      }
+      renderFullTextView(m.entry.id, prevMt);
+      renderSplitView(m.entry.id, prevMt);
+      document.getElementById('meta').innerHTML = '<span class="refined-pill">✦ Đã chuẩn hóa thuật ngữ</span>';
+    }
+  };
+  ws.onclose = () => {
+    document.getElementById('conn-label').textContent = 'Đang kết nối lại...';
+    setTimeout(connect, 1500);
+  };
+}
+
+applyPrefs();
+hydrateInitial();
+connect();
+</script>
+</body>
+</html>

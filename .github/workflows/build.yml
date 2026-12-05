@@ -1,0 +1,82 @@
+name: Build AuraVoice-RS (macOS & Windows)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run unit tests (Metal GPU support)
+        run: cargo test --release
+      - name: Build release binary (Apple Metal GPU)
+        run: cargo build --release
+      - name: Package macOS binary
+        run: |
+          mkdir -p dist
+          cp target/release/auravoice-rs dist/
+          tar -czf auravoice-rs-macos-arm64.tar.gz -C dist auravoice-rs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auravoice-rs-macos-arm64
+          path: auravoice-rs-macos-arm64.tar.gz
+
+  build-windows-x64-cpu:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install LLVM/Clang & CMake (bindgen / llama.cpp / sherpa-onnx)
+        shell: pwsh
+        run: |
+          choco install llvm -y --no-progress
+          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Run unit tests (Universal Windows CPU)
+        run: cargo test --release
+      - name: Build release binary (Windows x64 CPU AVX2)
+        run: cargo build --release
+      - name: Package Windows CPU binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/auravoice-rs.exe dist/
+          Compress-Archive -Path dist/* -DestinationPath auravoice-rs-windows-x64-cpu.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auravoice-rs-windows-x64-cpu
+          path: auravoice-rs-windows-x64-cpu.zip
+
+  build-windows-x64-vulkan:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install LLVM/Clang & Vulkan SDK
+        shell: pwsh
+        run: |
+          choco install llvm vulkan-sdk -y --no-progress
+          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Build release binary (Windows x64 Vulkan GPU)
+        run: cargo build --release --features windows-vulkan
+      - name: Package Windows Vulkan binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/auravoice-rs.exe dist/
+          Compress-Archive -Path dist/* -DestinationPath auravoice-rs-windows-x64-vulkan.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auravoice-rs-windows-x64-vulkan
+          path: auravoice-rs-windows-x64-vulkan.zip
