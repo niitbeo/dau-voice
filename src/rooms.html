@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>DAU Voice — Quản Lý Phiên Dịch Đa Phòng</title>
+<style>
+  :root {
+    --bg: #0b0e17;
+    --surface: #131724;
+    --surface-2: #191f30;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text: #f3f5fa;
+    --text-2: #a5afc2;
+    --muted: #6f7a90;
+    --accent: #818cf8;
+    --accent-solid: #6366f1;
+    --accent-soft: rgba(129, 140, 248, 0.14);
+    --emerald: #34d399;
+    --emerald-soft: rgba(52, 211, 153, 0.14);
+    --danger: #ef4444;
+    --danger-soft: rgba(239, 68, 68, 0.12);
+    --amber: #fbbf24;
+  }
+  body.light {
+    --bg: #f4f6fb;
+    --surface: #ffffff;
+    --surface-2: #f6f8fd;
+    --border: #e6e9f2;
+    --border-strong: #d3d8e8;
+    --text: #161b26;
+    --text-2: #4b5565;
+    --muted: #7c8799;
+    --accent: #4f46e5;
+    --accent-solid: #4f46e5;
+    --accent-soft: rgba(79, 70, 229, 0.1);
+    --emerald: #059669;
+    --emerald-soft: #ecfdf5;
+    --danger: #dc2626;
+    --danger-soft: #fef2f2;
+    --amber: #d97706;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    transition: background .2s ease, color .2s ease;
+  }
+  .ic { width: 16px; height: 16px; display: inline-block; vertical-align: middle; flex-shrink: 0; }
+  header {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(19, 23, 36, 0.9);
+    backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  }
+  body.light header { background: rgba(255, 255, 255, 0.94); }
+  .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; }
+  .logo {
+    width: 38px; height: 38px; border-radius: 11px;
+    background: linear-gradient(135deg, #6366f1, #7c3aed);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; box-shadow: 0 6px 16px rgba(99, 102, 241, 0.3);
+  }
+  .brand-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+  .brand-sub { font-size: 12px; color: var(--text-2); }
+  .header-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .stat-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12px; font-weight: 600; color: var(--text-2);
+    background: var(--surface-2); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 999px;
+  }
+  .stat-pill.live { color: var(--emerald); border-color: rgba(52, 211, 153, 0.32); background: var(--emerald-soft); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text); font-size: 13px; font-weight: 600;
+    padding: 8px 14px; border-radius: 10px; cursor: pointer;
+    text-decoration: none; transition: all .15s ease;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn-primary {
+    background: linear-gradient(135deg, #6366f1, #7c3aed);
+    border-color: transparent; color: #fff;
+    box-shadow: 0 6px 18px rgba(99, 102, 241, 0.28);
+  }
+  .btn-primary:hover { filter: brightness(1.07); color: #fff; border-color: transparent; }
+  .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+  .btn-danger { color: var(--danger); border-color: rgba(239, 68, 68, 0.28); background: var(--danger-soft); }
+  .btn-danger:hover { background: var(--danger); color: #fff; border-color: var(--danger); }
+
+  .container { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; }
+
+  .create-panel {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 20px 22px; margin-bottom: 24px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.08);
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px; gap: 10px; flex-wrap: wrap;
+  }
+  .panel-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .panel-hint { font-size: 12.5px; color: var(--text-2); }
+  .form-grid {
+    display: grid; grid-template-columns: 2fr 1.1fr 1.1fr 1.1fr 0.9fr auto;
+    gap: 10px; align-items: end;
+  }
+  @media (max-width: 960px) {
+    .form-grid { grid-template-columns: 1fr 1fr; }
+    .form-grid .span-full { grid-column: 1 / -1; }
+  }
+  .field label {
+    display: block; font-size: 11.5px; font-weight: 600; color: var(--text-2);
+    margin-bottom: 5px;
+  }
+  .field input, .field select {
+    width: 100%; height: 38px; padding: 0 12px;
+    border-radius: 10px; border: 1px solid var(--border-strong);
+    background: var(--surface-2); color: var(--text);
+    font-size: 13px; outline: none; transition: border-color .15s;
+  }
+  .field input:focus, .field select:focus { border-color: var(--accent); }
+
+  .section-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 14px; gap: 10px; flex-wrap: wrap;
+  }
+  .section-bar h2 { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .rooms-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px;
+  }
+  .room-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 18px;
+    display: flex; flex-direction: column; gap: 12px;
+    transition: transform .15s ease, border-color .15s ease;
+  }
+  .room-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+  .room-card.running { border-color: rgba(52, 211, 153, 0.42); }
+  .rc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .rc-name { font-size: 15.5px; font-weight: 700; line-height: 1.3; }
+  .rc-slug { font-size: 11.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, monospace; margin-top: 2px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px;
+    white-space: nowrap;
+  }
+  .badge-live { background: var(--emerald-soft); color: var(--emerald); }
+  .badge-idle { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
+  .badge-pin { background: rgba(251, 191, 36, 0.14); color: var(--amber); }
+  .dot { width: 7px; height: 7px; border-radius: 999px; background: currentColor; }
+  .rc-meta {
+    display: flex; flex-wrap: wrap; gap: 8px;
+    font-size: 12.5px; color: var(--text-2);
+  }
+  .meta-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    padding: 4px 9px; border-radius: 8px;
+  }
+  .rc-actions {
+    display: flex; flex-wrap: wrap; gap: 7px; margin-top: auto; padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; z-index: 99;
+    background: #111827; color: #fff; padding: 10px 16px; border-radius: 12px;
+    font-size: 13px; font-weight: 500; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    opacity: 0; transform: translateY(10px); pointer-events: none; transition: all .2s;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/">
+    <div class="logo">
+      <svg class="ic" style="width:20px;height:20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+    </div>
+    <div>
+      <div class="brand-title">DAU Voice · Quản Lý Đa Phòng</div>
+      <div class="brand-sub">Đại học Kiến trúc Đà Nẵng — Điều phối nhiều hội thảo song song</div>
+    </div>
+  </a>
+  <div class="header-right">
+    <span class="stat-pill" id="statRooms">0 phòng</span>
+    <span class="stat-pill live" id="statAudience">0 khán giả</span>
+    <span class="stat-pill" id="statEngine">Đang kết nối...</span>
+    <button class="btn btn-sm" id="btnTheme" title="Đổi giao diện Sáng / Tối">Sáng / Tối</button>
+    <a class="btn btn-sm" href="/">Phòng mặc định</a>
+  </div>
+</header>
+
+<div class="container">
+  <section class="create-panel">
+    <div class="panel-head">
+      <div class="panel-title">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        Tạo phiên dịch hội nghị mới
+      </div>
+      <div class="panel-hint">Mỗi phòng có link điều khiển, màn chiếu LED, mã QR khán giả và biên bản độc lập 100%</div>
+    </div>
+    <form class="form-grid" id="createForm">
+      <div class="field span-full">
+        <label for="roomName">Tên cuộc họp / hội thảo</label>
+        <input id="roomName" type="text" placeholder="VD: Hội thảo Kiến trúc Bền vững 2026 — Hội trường A" required maxlength="80" />
+      </div>
+      <div class="field">
+        <label for="srcLang">Ngôn ngữ nói</label>
+        <select id="srcLang">
+          <option value="vie_Latn" selected>Tiếng Việt</option>
+          <option value="eng_Latn">Tiếng Anh</option>
+          <option value="jpn_Jpan">Tiếng Nhật</option>
+          <option value="kor_Hang">Tiếng Hàn</option>
+          <option value="zho_Hans">Tiếng Trung</option>
+          <option value="fra_Latn">Tiếng Pháp</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="tgtLang">Dịch sang (màn chính)</label>
+        <select id="tgtLang">
+          <option value="eng_Latn" selected>Tiếng Anh</option>
+          <option value="vie_Latn">Tiếng Việt</option>
+          <option value="jpn_Jpan">Tiếng Nhật</option>
+          <option value="kor_Hang">Tiếng Hàn</option>
+          <option value="zho_Hans">Tiếng Trung</option>
+          <option value="fra_Latn">Tiếng Pháp</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="mtMode">Chế độ dịch</label>
+        <select id="mtMode">
+          <option value="offline-metal" selected>Offline GPU (0đ)</option>
+          <option value="cloud-google">Google Cloud API</option>
+          <option value="two-pass-hybrid">Hybrid (Cloud + AI)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="roomPin">Mã PIN chủ tọa (tùy chọn)</label>
+        <input id="roomPin" type="password" placeholder="VD: 2026" maxlength="20" autocomplete="off" />
+      </div>
+      <button type="submit" class="btn btn-primary" style="height:38px">Tạo &amp; Vào phòng</button>
+    </form>
+  </section>
+
+  <div class="section-bar">
+    <h2>Danh sách phòng đang mở</h2>
+    <button class="btn btn-sm" id="btnRefresh">Làm mới</button>
+  </div>
+  <div class="rooms-grid" id="roomsGrid"></div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const LANG_NAMES = {
+  vie_Latn: 'Việt', eng_Latn: 'Anh', jpn_Jpan: 'Nhật', kor_Hang: 'Hàn',
+  zho_Hans: 'Trung (Giản)', zho_Hant: 'Trung (Phồn)', fra_Latn: 'Pháp',
+  deu_Latn: 'Đức', tha_Thai: 'Thái', rus_Cyrl: 'Nga', spa_Latn: 'Tây Ban Nha',
+};
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+// Theme sync with Studio UI
+const savedTheme = localStorage.getItem('dau_theme') || 'light';
+if (savedTheme === 'light') document.body.classList.add('light');
+document.getElementById('btnTheme').onclick = () => {
+  const isLight = document.body.classList.toggle('light');
+  localStorage.setItem('dau_theme', isLight ? 'light' : 'dark');
+};
+
+function roomQuery(id) {
+  return id === 'default' ? '' : '?room=' + encodeURIComponent(id);
+}
+
+function copyAudienceLink(id) {
+  const url = `${location.origin}/audience${roomQuery(id)}`;
+  navigator.clipboard.writeText(url).then(
+    () => toast('Đã copy link khán giả: ' + url),
+    () => prompt('Copy link khán giả:', url)
+  );
+}
+
+async function deleteRoom(id, name, hasPin) {
+  if (!confirm(`Đóng và xóa phòng "${name}"?\nToàn bộ khán giả trong phòng này sẽ nhận thông báo kết thúc.`)) return;
+  let pin = sessionStorage.getItem('dau_room_pin_' + id) || '';
+  if (hasPin && !pin) {
+    pin = prompt(`Phòng "${name}" có khóa chủ tọa. Nhập mã PIN để đóng phòng:`) || '';
+    if (!pin) return;
+  }
+  try {
+    const res = await fetch('/api/rooms/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(pin ? { 'X-Room-Pin': pin } : {}) },
+      body: JSON.stringify({ room_id: id, pin }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      toast(data.error || 'Không thể đóng phòng');
+      return;
+    }
+    sessionStorage.removeItem('dau_room_pin_' + id);
+    toast('Đã đóng phòng: ' + name);
+    loadRooms();
+  } catch (e) {
+    toast('Lỗi kết nối máy chủ');
+  }
+}
+
+async function loadRooms() {
+  try {
+    const res = await fetch('/api/rooms');
+    const data = await res.json();
+    if (!data.ok) return;
+
+    const rooms = data.rooms || [];
+    const activeCount = rooms.filter(r => r.running).length;
+    document.getElementById('statRooms').textContent = `${rooms.length}/${data.max_rooms} phòng · ${activeCount} đang chạy`;
+    document.getElementById('statAudience').textContent = `${data.total_audience || 0} khán giả`;
+    document.getElementById('statEngine').textContent =
+      (data.metal_mt_model && data.metal_mt_model !== 'Không có' ? data.metal_mt_model : 'Cloud') +
+      ` · RAM ${Math.round(data.rss_mb || 0)} MB`;
+
+    const grid = document.getElementById('roomsGrid');
+    grid.innerHTML = rooms.map(r => {
+      const q = roomQuery(r.id);
+      const sl = LANG_NAMES[r.source_lang] || r.source_lang;
+      const tl = LANG_NAMES[r.target_lang] || r.target_lang;
+      const modeLabel = r.mt_mode === 'cloud-google' ? 'Google Cloud' : (r.mt_mode === 'two-pass-hybrid' ? 'Hybrid' : 'Offline 0đ');
+      return `
+        <div class="room-card ${r.running ? 'running' : ''}">
+          <div class="rc-top">
+            <div>
+              <div class="rc-name">${esc(r.name)}</div>
+              <div class="rc-slug">#${esc(r.id)} · tạo lúc ${esc(r.created_at)}</div>
+            </div>
+            <div style="display:flex;gap:5px;align-items:center">
+              ${r.has_pin ? '<span class="badge badge-pin" title="Có mã PIN chủ tọa">🔒 PIN</span>' : ''}
+              <span class="badge ${r.running ? 'badge-live' : 'badge-idle'}">
+                <span class="dot"></span>${r.running ? 'Đang dịch' : 'Đang chờ'}
+              </span>
+            </div>
+          </div>
+          <div class="rc-meta">
+            <span class="meta-chip">${esc(sl)} → ${esc(tl)}</span>
+            <span class="meta-chip">${esc(modeLabel)}</span>
+            <span class="meta-chip">${r.audience_total} khán giả</span>
+            <span class="meta-chip">${r.history_count} câu</span>
+          </div>
+          <div class="rc-actions">
+            <a class="btn btn-primary btn-sm" href="/${q}">Điều khiển</a>
+            <a class="btn btn-sm" href="/overlay${q}" target="_blank">Màn chiếu</a>
+            <button class="btn btn-sm" onclick="copyAudienceLink('${esc(r.id)}')">Copy link QR</button>
+            ${r.is_default ? '' : `<button class="btn btn-danger btn-sm" style="margin-left:auto" onclick="deleteRoom('${esc(r.id)}','${esc(r.name)}',${r.has_pin})">Đóng</button>`}
+          </div>
+        </div>
+      `;
+    }).join('');
+  } catch (e) {
+    document.getElementById('statEngine').textContent = 'Mất kết nối máy chủ';
+  }
+}
+
+document.getElementById('createForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const name = document.getElementById('roomName').value.trim();
+  const source_lang = document.getElementById('srcLang').value;
+  const target_lang = document.getElementById('tgtLang').value;
+  const mt_mode = document.getElementById('mtMode').value;
+  const pin = document.getElementById('roomPin').value.trim();
+  if (!name) return;
+
+  try {
+    const res = await fetch('/api/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, source_lang, target_lang, mt_mode, pin: pin || null }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      toast(data.error || 'Không tạo được phòng');
+      return;
+    }
+    if (pin && data.room && data.room.id) {
+      sessionStorage.setItem('dau_room_pin_' + data.room.id, pin);
+    }
+    location.href = '/?room=' + encodeURIComponent(data.room.id);
+  } catch (e) {
+    toast('Lỗi tạo phòng mới');
+  }
+};
+
+document.getElementById('btnRefresh').onclick = () => { loadRooms(); toast('Đã cập nhật danh sách phòng'); };
+loadRooms();
+setInterval(loadRooms, 5000);
+</script>
+</body>
+</html>

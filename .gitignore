@@ -16,3 +16,7 @@ cloud_config.json
 voicerecore-macos-helper
 .vscode/
 .idea/
+/dist/
+desktop-tauri/node_modules/
+desktop-tauri/src-tauri/target/
+desktop-tauri/src-tauri/binaries/*.exe

@@ -1,10 +1,12 @@
 use crate::asr::RustAsrEngine;
-use crate::audio::{start_mic_capture, MicCaptureHandle};
+use crate::audio::{
+    start_mic_capture, MicCaptureHandle, BROWSER_MIC_DEVICE_INDEX, BROWSER_TAB_DEVICE_INDEX,
+};
 use crate::config::{detect_lan_ip, DiscoveredModels, SharedCloudConfig, SharedGlossary};
 use crate::google_stt::{start_google_grpc_stream, GoogleGrpcHandle, GoogleStreamEvent};
 use crate::mt_cloud::CloudTranslator;
-use crate::mt_local::{MetalMtEngine, MetalMtFlavor};
-use crate::refiner::{normalize_vi_caps, ScientificRefiner, SessionBrain};
+use crate::mt_local::{infer_flavor_from_path, MetalMtEngine, MetalMtFlavor, MtPriority};
+use crate::refiner::{clean_spoken_for_mt, normalize_vi_caps, ScientificRefiner, SessionBrain};
 use crate::soniox_asr::{start_soniox_stream, SonioxEvent, SonioxHandle};
 use crate::stabilizer::{ClauseCommitter, PrefixStabilizer};
 use crate::usage::ApiUsageTracker;
@@ -19,6 +21,7 @@ use tokio::sync::{broadcast, mpsc, Mutex, RwLock};
 pub struct HistoryEntry {
     pub id: u64,
     pub timestamp: String,
+    pub elapsed_ms: u64,
     pub source_text: String,
     pub translation: String,
     pub draft_translation: String,
@@ -57,11 +60,12 @@ pub struct EngineSettings {
 
 pub struct AudienceClient {
     pub lang: String, // "main" or NLLB lang code e.g. "kor_Hang"
-    pub tx: mpsc::UnboundedSender<String>,
+    pub tx: mpsc::Sender<String>,
 }
 
 pub struct ActivePipeline {
-    mic: MicCaptureHandle,
+    mic: Option<MicCaptureHandle>,
+    browser_pcm_tx: Option<std::sync::mpsc::SyncSender<Vec<f32>>>,
     asr_thread: Option<std::thread::JoinHandle<()>>,
     soniox: Option<SonioxHandle>,
     google_grpc: Option<GoogleGrpcHandle>,
@@ -70,6 +74,8 @@ pub struct ActivePipeline {
 
 impl ActivePipeline {
     pub async fn stop_async(mut self) {
+        // Drop browser audio sender first so pcm_rx disconnects immediately
+        let _ = self.browser_pcm_tx.take();
         if let Some(sx) = self.soniox.take() {
             sx.stop().await;
         }
@@ -79,10 +85,12 @@ impl ActivePipeline {
         if let Some(ev) = self.soniox_ev_task.take() {
             ev.abort();
         }
-        let mic = self.mic;
+        let mic = self.mic.take();
         let th = self.asr_thread.take();
         tokio::task::spawn_blocking(move || {
-            mic.stop();
+            if let Some(m) = mic {
+                m.stop();
+            }
             if let Some(h) = th {
                 let _ = h.join();
             }
@@ -92,10 +100,182 @@ impl ActivePipeline {
     }
 }
 
-pub struct AppState {
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn constant_time_str_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn fold_vi_ascii_char(c: char) -> char {
+    match c.to_lowercase().next().unwrap_or(c) {
+        'á' | 'à' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ấ' | 'ầ'
+        | 'ẩ' | 'ẫ' | 'ậ' => 'a',
+        'đ' => 'd',
+        'é' | 'è' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' => 'e',
+        'í' | 'ì' | 'ỉ' | 'ĩ' | 'ị' => 'i',
+        'ó' | 'ò' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ố' | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ớ' | 'ờ'
+        | 'ở' | 'ỡ' | 'ợ' => 'o',
+        'ú' | 'ù' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => 'u',
+        'ý' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+        other => other,
+    }
+}
+
+/// Convert a Vietnamese/Unicode conference room name into a clean URL-safe ASCII slug.
+pub fn sanitize_room_id(raw: &str) -> String {
+    let mut out = String::with_capacity(32);
+    let mut last_dash = true;
+    for ch in raw.chars() {
+        let f = fold_vi_ascii_char(ch);
+        if f.is_ascii_alphanumeric() {
+            out.push(f.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+        if out.len() >= 32 {
+            break;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoomSummary {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+    pub has_pin: bool,
+    pub running: bool,
+    pub source_lang: String,
+    pub target_lang: String,
+    pub mt_mode: String,
+    pub active_asr_name: String,
+    pub audience_total: usize,
+    pub history_count: usize,
+    pub created_at: String,
+    pub idle_secs: u64,
+}
+
+/// Heavy server-wide resources initialized ONCE and shared across all conference rooms
+/// (zero VRAM duplication for Vulkan GPU Hy-MT3 and shared HTTP/2 connection pool for Cloud MT).
+pub struct SharedCore {
     pub port: u16,
     pub lan_ip: String,
+    #[allow(dead_code)]
+    pub admin_token: Option<String>,
     pub cold_start_ms: f64,
+    pub models: DiscoveredModels,
+    pub cloud_cfg: SharedCloudConfig,
+    pub glossary: SharedGlossary,
+    pub metal_mt: Option<MetalMtEngine>,
+    pub metal_gemmax2: Option<MetalMtEngine>,
+    pub metal_hymt7b: Option<MetalMtEngine>,
+    pub cloud_mt: CloudTranslator,
+    pub gemini_key_runtime: Arc<RwLock<String>>,
+}
+
+impl SharedCore {
+    pub fn new_with_options(
+        port: u16,
+        cold_start_ms: f64,
+        lan_ip_override: Option<String>,
+        admin_token: Option<String>,
+        spawn_gpu_workers: bool,
+    ) -> Arc<Self> {
+        let models = DiscoveredModels::discover();
+        let cloud_cfg = SharedCloudConfig::load_readonly(&models.cache_root);
+        let glossary = SharedGlossary::load_readonly(&models.cache_root);
+        let (metal_mt, metal_gemmax2, metal_hymt7b) = if spawn_gpu_workers {
+            let metal_hymt2 = models.hy_mt2_gguf.clone().map(|p| {
+                let fl = infer_flavor_from_path(&p);
+                MetalMtEngine::spawn_with_flavor(p, fl)
+            });
+            let metal_gemmax2 = models
+                .gemmax2_2b_gguf
+                .clone()
+                .map(|p| MetalMtEngine::spawn_with_flavor(p, MetalMtFlavor::GemmaX2));
+            let metal_hymt7b = models
+                .hy_mt15_7b_gguf
+                .clone()
+                .map(|p| MetalMtEngine::spawn_with_flavor(p, MetalMtFlavor::HyMt7B));
+            let metal_mt = metal_hymt2.clone().or_else(|| metal_gemmax2.clone());
+            (metal_mt, metal_gemmax2, metal_hymt7b)
+        } else {
+            (None, None, None)
+        };
+        let root_usage = Arc::new(ApiUsageTracker::new());
+        let cloud_mt = CloudTranslator::new(cloud_cfg.google_api_key.clone(), root_usage);
+        let init_gemini = cloud_cfg.gemini_api_key.clone();
+        let lan_ip = lan_ip_override.unwrap_or_else(detect_lan_ip);
+
+        Arc::new(Self {
+            port,
+            lan_ip,
+            admin_token,
+            cold_start_ms,
+            models,
+            cloud_cfg,
+            glossary,
+            metal_mt,
+            metal_gemmax2,
+            metal_hymt7b,
+            cloud_mt,
+            gemini_key_runtime: Arc::new(RwLock::new(init_gemini)),
+        })
+    }
+
+    pub fn default_mt_mode(&self) -> &'static str {
+        if self.metal_mt.is_some() {
+            "offline-metal"
+        } else if self.cloud_mt.has_google_key() {
+            "two-pass-hybrid"
+        } else {
+            "cloud-google"
+        }
+    }
+
+    pub fn default_asr_model(&self) -> &'static str {
+        if self.models.zipformer_vi.is_some() {
+            "zipformer-vi"
+        } else if self.models.whisper_turbo.is_some() {
+            "whisper-turbo"
+        } else if !self.cloud_cfg.google_api_key.trim().is_empty() {
+            "google-cloud-stt"
+        } else {
+            "zipformer-vi"
+        }
+    }
+}
+
+pub struct AppState {
+    pub room_id: String,
+    pub room_name: RwLock<String>,
+    pub room_pin: RwLock<Option<String>>,
+    pub created_at: String,
+    pub last_activity_epoch_ms: AtomicU64,
+
+    pub port: u16,
+    pub lan_ip: String,
+    #[allow(dead_code)]
+    pub admin_token: Option<String>,
+    pub cold_start_ms: f64,
+    pub session_start: std::time::Instant,
     pub models: DiscoveredModels,
     pub cloud_cfg: SharedCloudConfig,
     #[allow(dead_code)]
@@ -107,7 +287,9 @@ pub struct AppState {
     pub refiner: ScientificRefiner,
 
     pub brain: Mutex<SessionBrain>,
-    pub gemini_key_runtime: RwLock<String>,
+    pub asr_hotwords: Arc<std::sync::RwLock<Vec<String>>>,
+    pub asr_hotwords_ver: Arc<AtomicU64>,
+    pub gemini_key_runtime: Arc<RwLock<String>>,
     pub usage: Arc<ApiUsageTracker>,
     pub settings: RwLock<EngineSettings>,
     pub history: RwLock<VecDeque<HistoryEntry>>,
@@ -116,73 +298,101 @@ pub struct AppState {
     pub studio_tx: broadcast::Sender<String>,
     pub rms_tx: broadcast::Sender<f32>,
     pub pipeline: Mutex<Option<ActivePipeline>>,
+    lifecycle_lock: Mutex<()>,
+    backfill_inflight: Mutex<HashMap<(u64, String), Arc<tokio::sync::Notify>>>,
 
     next_entry_id: AtomicU64,
     next_client_id: AtomicU64,
 }
 
 impl AppState {
+    #[allow(dead_code)]
     pub fn new(port: u16, cold_start_ms: f64) -> Arc<Self> {
-        let models = DiscoveredModels::discover();
-        let cloud_cfg = SharedCloudConfig::load_readonly(&models.cache_root);
-        let glossary = SharedGlossary::load_readonly(&models.cache_root);
-        let metal_hymt2 = models
-            .hy_mt2_gguf
-            .clone()
-            .map(|p| MetalMtEngine::spawn_with_flavor(p, MetalMtFlavor::HyMt2));
-        let metal_gemmax2 = models
-            .gemmax2_2b_gguf
-            .clone()
-            .map(|p| MetalMtEngine::spawn_with_flavor(p, MetalMtFlavor::GemmaX2));
-        let metal_hymt7b = models
-            .hy_mt15_7b_gguf
-            .clone()
-            .map(|p| MetalMtEngine::spawn_with_flavor(p, MetalMtFlavor::HyMt7B));
-        // Method B Smart Offline Default: Hy-MT2-1.8B primary (EN/JA/TH/KO/ZH) + auto GemmaX2-2B fallback for Lao
-        let metal_mt = metal_hymt2.clone().or_else(|| metal_gemmax2.clone());
+        Self::new_with_options(port, cold_start_ms, None, None)
+    }
+
+    pub fn new_with_options(
+        port: u16,
+        cold_start_ms: f64,
+        lan_ip_override: Option<String>,
+        admin_token: Option<String>,
+    ) -> Arc<Self> {
+        let core = SharedCore::new_with_options(port, cold_start_ms, lan_ip_override, admin_token, true);
+        Self::from_shared_core(
+            &core,
+            "default".to_string(),
+            "Hội trường chính (Mặc định)".to_string(),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    pub fn from_shared_core(
+        core: &SharedCore,
+        room_id: String,
+        room_name: String,
+        room_pin: Option<String>,
+        source_lang: Option<String>,
+        target_lang: Option<String>,
+        mt_mode: Option<String>,
+    ) -> Arc<Self> {
         let usage = Arc::new(ApiUsageTracker::new());
-        let cloud_mt = CloudTranslator::new(cloud_cfg.google_api_key.clone(), usage.clone());
+        let cloud_mt = core.cloud_mt.clone_with_usage(usage.clone());
         let (studio_tx, _) = broadcast::channel(256);
         let (rms_tx, _) = broadcast::channel(64);
-        let default_mt = if metal_mt.is_some() {
-            "offline-metal"
-        } else if cloud_mt.has_google_key() {
-            "two-pass-hybrid"
-        } else {
-            "cloud-google"
+        let sl = source_lang
+            .filter(|s| crate::config::LANGUAGES.iter().any(|l| l.code == s))
+            .unwrap_or_else(|| "vie_Latn".to_string());
+        let tl = target_lang
+            .filter(|s| crate::config::LANGUAGES.iter().any(|l| l.code == s))
+            .unwrap_or_else(|| "eng_Latn".to_string());
+        let mt = mt_mode
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| core.default_mt_mode().to_string());
+        let default_asr = match sl.as_str() {
+            "eng_Latn" if core.models.moonshine_en.is_some() => "moonshine-en",
+            "zho_Hans" | "zho_Hant" if core.models.moonshine_zh.is_some() => "moonshine-zh",
+            "jpn_Jpan" if core.models.moonshine_ja.is_some() => "moonshine-ja",
+            "kor_Hang" if core.models.moonshine_ko.is_some() => "moonshine-ko",
+            "fra_Latn" if core.models.zipformer_fr.is_some() => "zipformer-fr",
+            _ => core.default_asr_model(),
         };
-        let default_asr = if models.zipformer_vi.is_some() {
-            "zipformer-vi"
-        } else if models.whisper_turbo.is_some() {
-            "whisper-turbo"
-        } else if !cloud_cfg.google_api_key.trim().is_empty() {
-            "google-cloud-stt"
-        } else {
-            "zipformer-vi"
-        };
-        let init_gemini = cloud_cfg.gemini_api_key.clone();
+        let clean_pin = room_pin
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
 
         Arc::new(Self {
-            port,
-            lan_ip: detect_lan_ip(),
-            cold_start_ms,
-            models,
-            cloud_cfg,
-            glossary,
-            metal_mt,
-            metal_gemmax2,
-            metal_hymt7b,
+            room_id,
+            room_name: RwLock::new(room_name),
+            room_pin: RwLock::new(clean_pin),
+            created_at: chrono::Local::now().format("%H:%M · %d/%m").to_string(),
+            last_activity_epoch_ms: AtomicU64::new(now_epoch_ms()),
+            port: core.port,
+            lan_ip: core.lan_ip.clone(),
+            admin_token: core.admin_token.clone(),
+            cold_start_ms: core.cold_start_ms,
+            session_start: std::time::Instant::now(),
+            models: core.models.clone(),
+            cloud_cfg: core.cloud_cfg.clone(),
+            glossary: core.glossary.clone(),
+            metal_mt: core.metal_mt.clone(),
+            metal_gemmax2: core.metal_gemmax2.clone(),
+            metal_hymt7b: core.metal_hymt7b.clone(),
             cloud_mt,
             refiner: ScientificRefiner::new(),
             brain: Mutex::new(SessionBrain::default()),
-            gemini_key_runtime: RwLock::new(init_gemini),
+            asr_hotwords: Arc::new(std::sync::RwLock::new(Vec::new())),
+            asr_hotwords_ver: Arc::new(AtomicU64::new(0)),
+            gemini_key_runtime: core.gemini_key_runtime.clone(),
             usage,
             settings: RwLock::new(EngineSettings {
                 running: false,
-                mt_mode: default_mt.to_string(),
+                mt_mode: mt,
                 asr_model: default_asr.to_string(),
-                source_lang: "vie_Latn".to_string(),
-                target_lang: "eng_Latn".to_string(),
+                source_lang: sl,
+                target_lang: tl,
                 pass2_scientific: true,
                 pass2_backend: "auto".to_string(),
                 domain_override: "auto".to_string(),
@@ -196,13 +406,107 @@ impl AppState {
             studio_tx,
             rms_tx,
             pipeline: Mutex::new(None),
+            lifecycle_lock: Mutex::new(()),
+            backfill_inflight: Mutex::new(HashMap::new()),
             next_entry_id: AtomicU64::new(1),
             next_client_id: AtomicU64::new(1),
         })
     }
 
+    pub fn touch_activity(&self) {
+        self.last_activity_epoch_ms
+            .store(now_epoch_ms(), Ordering::Relaxed);
+    }
+
+    pub fn idle_secs(&self) -> u64 {
+        let last = self.last_activity_epoch_ms.load(Ordering::Relaxed);
+        now_epoch_ms().saturating_sub(last) / 1000
+    }
+
+    pub async fn has_pin(&self) -> bool {
+        self.room_pin
+            .read()
+            .await
+            .as_deref()
+            .map(|p| !p.is_empty())
+            .unwrap_or(false)
+    }
+
+    pub async fn verify_pin(&self, provided: Option<&str>) -> bool {
+        let guard = self.room_pin.read().await;
+        match guard.as_deref() {
+            None | Some("") => true,
+            Some(expected) => provided
+                .map(|p| constant_time_str_eq(p.trim(), expected))
+                .unwrap_or(false),
+        }
+    }
+
+    pub async fn summary(&self) -> RoomSummary {
+        let settings = self.settings.read().await.clone();
+        let name = self.room_name.read().await.clone();
+        let has_pin = self.has_pin().await;
+        let audience_total = self.audience_clients.read().await.len();
+        let history_count = self.history.read().await.len();
+        RoomSummary {
+            id: self.room_id.clone(),
+            name,
+            is_default: self.room_id == "default",
+            has_pin,
+            running: settings.running,
+            source_lang: settings.source_lang,
+            target_lang: settings.target_lang,
+            mt_mode: settings.mt_mode,
+            active_asr_name: settings.active_asr_name,
+            audience_total,
+            history_count,
+            created_at: self.created_at.clone(),
+            idle_secs: self.idle_secs(),
+        }
+    }
+
+    pub async fn notify_room_closed(&self) {
+        let payload = serde_json::json!({
+            "type": "room_closed",
+            "room_id": self.room_id,
+            "message": "Phiên dịch phòng này đã được đóng bởi chủ tọa."
+        })
+        .to_string();
+        let _ = self.studio_tx.send(payload.clone());
+        let clients: Vec<mpsc::Sender<String>> = {
+            self.audience_clients
+                .read()
+                .await
+                .values()
+                .map(|c| c.tx.clone())
+                .collect()
+        };
+        for tx in clients {
+            let _ = tx.try_send(payload.clone());
+        }
+    }
+
     pub fn audience_url(&self) -> String {
-        format!("http://{}:{}/audience", self.lan_ip, self.port)
+        if self.room_id == "default" {
+            format!("http://{}:{}/audience", self.lan_ip, self.port)
+        } else {
+            format!(
+                "http://{}:{}/audience?room={}",
+                self.lan_ip, self.port, self.room_id
+            )
+        }
+    }
+
+    /// Synchronize SessionBrain custom/domain terms into the live offline ASR hotword buffer.
+    pub async fn sync_asr_hotwords(&self) {
+        let phrases = {
+            let b = self.brain.lock().await;
+            b.stt_boost_phrases("vie_Latn")
+        };
+        if let Ok(mut w) = self.asr_hotwords.write() {
+            *w = phrases;
+        }
+        self.asr_hotwords_ver.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn select_metal_for(
@@ -211,40 +515,25 @@ impl AppState {
         src_lang: &str,
         tgt_lang: &str,
     ) -> Option<&MetalMtEngine> {
+        let ok = |m: &&MetalMtEngine| m.is_healthy() && m.supports_pair(src_lang, tgt_lang);
         if mt_mode == "offline-gemmax2" {
             self.metal_gemmax2
                 .as_ref()
-                .filter(|m| m.supports_pair(src_lang, tgt_lang))
-                .or_else(|| {
-                    self.metal_mt
-                        .as_ref()
-                        .filter(|m| m.supports_pair(src_lang, tgt_lang))
-                })
+                .filter(ok)
+                .or_else(|| self.metal_mt.as_ref().filter(ok))
         } else if mt_mode == "offline-hymt7b" {
             self.metal_hymt7b
                 .as_ref()
-                .filter(|m| m.supports_pair(src_lang, tgt_lang))
-                .or_else(|| {
-                    self.metal_mt
-                        .as_ref()
-                        .filter(|m| m.supports_pair(src_lang, tgt_lang))
-                })
-                .or_else(|| {
-                    self.metal_gemmax2
-                        .as_ref()
-                        .filter(|m| m.supports_pair(src_lang, tgt_lang))
-                })
+                .filter(ok)
+                .or_else(|| self.metal_mt.as_ref().filter(ok))
+                .or_else(|| self.metal_gemmax2.as_ref().filter(ok))
         } else {
             // Method B Smart Offline ("offline-metal" / "offline-hymt2"):
             // Hy-MT2-1.8B for EN/JA/TH/KO/ZH + auto GemmaX2-2B for Lao/Khmer
             self.metal_mt
                 .as_ref()
-                .filter(|m| m.supports_pair(src_lang, tgt_lang))
-                .or_else(|| {
-                    self.metal_gemmax2
-                        .as_ref()
-                        .filter(|m| m.supports_pair(src_lang, tgt_lang))
-                })
+                .filter(ok)
+                .or_else(|| self.metal_gemmax2.as_ref().filter(ok))
         }
     }
 
@@ -269,6 +558,7 @@ impl AppState {
         *b = SessionBrain::default();
         let snap = b.clone();
         drop(b);
+        self.sync_asr_hotwords().await;
         let _ = self
             .studio_tx
             .send(serde_json::json!({ "type": "brain", "brain": snap }).to_string());
@@ -287,9 +577,10 @@ impl AppState {
     pub async fn register_audience(
         &self,
         lang: String,
-    ) -> (u64, mpsc::UnboundedReceiver<String>) {
+    ) -> (u64, mpsc::Receiver<String>) {
         let id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::unbounded_channel();
+        // Bounded channel prevents slow/stalled guest phones from growing server RAM unbounded
+        let (tx, rx) = mpsc::channel(128);
         self.audience_clients
             .write()
             .await
@@ -352,13 +643,20 @@ impl AppState {
         let mt_mode = mt_mode_override.unwrap_or(settings.mt_mode);
         let entry_id = self.next_entry_id.fetch_add(1, Ordering::Relaxed);
 
-        // Normalize ALL-CAPS Zipformer output into readable sentence-case for Pass-1 display & MT
-        let clean = normalize_vi_caps(&raw_clean);
+        // Normalize ALL-CAPS Zipformer output + remove spoken stutters/fillers/brand ASR typos
+        let norm_src = normalize_vi_caps(&raw_clean);
+        let cleaned_spoken = clean_spoken_for_mt(&norm_src, &src_lang);
+        let clean = if cleaned_spoken.trim().is_empty() {
+            norm_src
+        } else {
+            cleaned_spoken
+        };
 
-        // Grab last 4 source sentences for discourse context
-        let ctx_prev: Vec<String> = {
+        // Grab last 4 source sentences for discourse context + last 2 bilingual (src => mt) pairs for Pass-1
+        let (ctx_prev, pass1_ctx): (Vec<String>, Vec<String>) = {
             let hist = self.history.read().await;
-            hist.iter()
+            let src_only = hist
+                .iter()
                 .rev()
                 .take(4)
                 .map(|h| {
@@ -369,7 +667,29 @@ impl AppState {
                 .collect::<Vec<_>>()
                 .into_iter()
                 .rev()
-                .collect()
+                .collect();
+            let bilingual = hist
+                .iter()
+                .rev()
+                .take(2)
+                .map(|h| {
+                    let prev_s = h
+                        .refined_source
+                        .as_deref()
+                        .unwrap_or(&h.source_text)
+                        .trim();
+                    let prev_m = h.translation.trim();
+                    if h.target_lang == tgt_lang && !prev_m.is_empty() && prev_m != prev_s {
+                        format!("{prev_s} => {prev_m}")
+                    } else {
+                        prev_s.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            (src_only, bilingual)
         };
 
         let start_ev = serde_json::json!({
@@ -394,9 +714,7 @@ impl AppState {
                 && (self.cloud_mt.has_google_key() || !metal_ok))
             || !metal_ok;
 
-        let (translation, mt_ms, first_token_ms, tok_per_sec, backend) = if !use_cloud_pass1
-            && metal_ok
-        {
+        let mt_result: Result<(String, f64, f64, f64, String)> = if !use_cloud_pass1 && metal_ok {
             let metal = selected_metal.unwrap();
             let (tok_tx, mut tok_rx) = mpsc::unbounded_channel::<String>();
             let studio_tx = self.studio_tx.clone();
@@ -424,7 +742,7 @@ impl AppState {
                     })
                     .to_string();
                     let _ = studio_tx.send(ev.clone());
-                    let targets: Vec<mpsc::UnboundedSender<String>> = {
+                    let targets: Vec<mpsc::Sender<String>> = {
                         let clients = state_stream.audience_clients.read().await;
                         clients
                             .values()
@@ -433,57 +751,168 @@ impl AppState {
                             .collect()
                     };
                     for tx in targets {
-                        let _ = tx.send(ev.clone());
+                        let _ = tx.try_send(ev.clone());
                     }
                 }
             });
 
-            let res = metal
-                .translate_full(
+            // Inject exact 6-language conference glossary + context-gated auditorium idioms + domain hint
+            // + bilingual sliding context window directly into Pass-1 offline MT!
+            let (pass1_glossary, pass1_domain) = {
+                let brain = self.brain.lock().await;
+                let pairs = brain.match_pass1_glossary(&clean, &src_lang, &tgt_lang);
+                let dom = if brain.domain_id != "general" {
+                    brain.domain_prompt_hint(&src_lang, &tgt_lang)
+                } else {
+                    String::new()
+                };
+                (pairs, dom)
+            };
+
+            let res_opt = metal
+                .translate_with_priority(
                     clean.clone(),
                     src_lang.clone(),
                     tgt_lang.clone(),
-                    vec![],
-                    vec![],
-                    String::new(),
+                    pass1_glossary,
+                    pass1_ctx,
+                    pass1_domain,
                     Some(tok_tx),
+                    MtPriority::Pass1,
+                    None,
                 )
-                .await?;
+                .await;
             let _ = forwarder.await;
-            if res.tokens > 0 {
-                self.usage.add_local_metal_tokens(res.tokens as u64);
-                self.broadcast_usage();
+            match res_opt {
+                Ok(res) => {
+                    self.usage
+                        .add_local_translate_chars(clean.chars().count() as u64);
+                    if res.tokens > 0 {
+                        self.usage.add_local_metal_tokens(res.tokens as u64);
+                    }
+                    self.broadcast_usage();
+                    Ok((
+                        res.translation,
+                        res.total_ms,
+                        res.first_token_ms,
+                        res.tok_per_sec,
+                        format!("Tầng 1 • {} (0đ Offline)", res.backend),
+                    ))
+                }
+                Err(e) => Err(e),
             }
-            (
-                res.translation,
-                res.total_ms,
-                res.first_token_ms,
-                res.tok_per_sec,
-                format!("Tầng 1 • {} (0đ Offline)", res.backend),
-            )
         } else if is_offline_mode {
-            let res = self.cloud_mt.translate_free(&clean, &src_lang, &tgt_lang).await?;
-            (
-                res.translation,
-                res.total_ms,
-                res.total_ms,
-                0.0,
-                format!("Tầng 1 • {}", res.backend),
-            )
+            // Strict Offline Guarantee: never silently leak text over HTTP GET when user selected offline mode!
+            Err(anyhow!(
+                "Chế độ Offline không có model GGUF cục bộ hỗ trợ cặp ngôn ngữ {src_lang} → {tgt_lang}. Hãy nạp GemmaX2-2B (Lào/Khmer) hoặc chuyển sang chế độ Cloud."
+            ))
         } else {
-            let res = self.cloud_mt.translate(&clean, &src_lang, &tgt_lang).await?;
-            (
-                res.translation,
-                res.total_ms,
-                res.total_ms,
-                0.0,
-                format!("Tầng 1 • {}", res.backend),
-            )
+            let cloud_res = self.cloud_mt.translate(&clean, &src_lang, &tgt_lang).await;
+            match cloud_res {
+                Ok(res) => {
+                    // Immediate Pass-1 Foreign-Script Leak Guard (e.g. Google Translate leaking Russian Cyrillic
+                    // "консоль" into Vietnamese): seamlessly repair on local GPU BEFORE publishing to LED!
+                    if crate::refiner::has_foreign_script_leak(&res.translation, &tgt_lang) {
+                        if let Some(metal) = selected_metal.as_ref() {
+                            let (guard_glossary, guard_domain) = {
+                                let brain = self.brain.lock().await;
+                                let pairs = brain.match_pass1_glossary(&clean, &src_lang, &tgt_lang);
+                                let dom = brain.domain_prompt_hint(&src_lang, &tgt_lang);
+                                (pairs, dom)
+                            };
+                            if let Ok(repaired) = metal
+                                .translate_with_priority(
+                                    clean.clone(),
+                                    src_lang.clone(),
+                                    tgt_lang.clone(),
+                                    guard_glossary,
+                                    pass1_ctx.clone(),
+                                    guard_domain,
+                                    None,
+                                    MtPriority::Pass1,
+                                    None,
+                                )
+                                .await
+                            {
+                                if !repaired.translation.trim().is_empty()
+                                    && !crate::refiner::has_foreign_script_leak(&repaired.translation, &tgt_lang)
+                                {
+                                    if repaired.tokens > 0 {
+                                        self.usage.add_local_metal_tokens(repaired.tokens as u64);
+                                    }
+                                    self.broadcast_usage();
+                                    tracing::warn!(
+                                        "Pass-1 Foreign-Script Leak Guard intercepted cloud leak ({} -> {}) and repaired via local GPU",
+                                        src_lang,
+                                        tgt_lang
+                                    );
+                                    Ok((
+                                        repaired.translation,
+                                        ((res.total_ms + repaired.total_ms) * 10.0).round() / 10.0,
+                                        repaired.first_token_ms,
+                                        repaired.tok_per_sec,
+                                        format!("Tầng 1 • {} (Đã chặn lỗi rò chữ Cloud)", repaired.backend),
+                                    ))
+                                } else {
+                                    Ok((
+                                        res.translation,
+                                        res.total_ms,
+                                        res.total_ms,
+                                        0.0,
+                                        format!("Tầng 1 • {}", res.backend),
+                                    ))
+                                }
+                            } else {
+                                Ok((
+                                    res.translation,
+                                    res.total_ms,
+                                    res.total_ms,
+                                    0.0,
+                                    format!("Tầng 1 • {}", res.backend),
+                                ))
+                            }
+                        } else {
+                            Ok((
+                                res.translation,
+                                res.total_ms,
+                                res.total_ms,
+                                0.0,
+                                format!("Tầng 1 • {}", res.backend),
+                            ))
+                        }
+                    } else {
+                        Ok((
+                            res.translation,
+                            res.total_ms,
+                            res.total_ms,
+                            0.0,
+                            format!("Tầng 1 • {}", res.backend),
+                        ))
+                    }
+                }
+                Err(e) => Err(e),
+            }
+        };
+
+        let (translation, mt_ms, first_token_ms, tok_per_sec, backend) = match mt_result {
+            Ok(v) => v,
+            Err(e) => {
+                let err_ev = serde_json::json!({
+                    "type": "mt_error",
+                    "id": entry_id,
+                    "source_text": clean,
+                    "error": e.to_string(),
+                })
+                .to_string();
+                let _ = self.studio_tx.send(err_ev);
+                return Err(e);
+            }
         };
 
         let entry = HistoryEntry {
             id: entry_id,
             timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+            elapsed_ms: self.session_start.elapsed().as_millis() as u64,
             source_text: clean.clone(),
             translation: translation.clone(),
             draft_translation: translation.clone(),
@@ -505,17 +934,23 @@ impl AppState {
             backend,
         };
 
-        {
+        let evicted_id = {
             let mut hist = self.history.write().await;
-            if hist.len() >= 60 {
-                hist.pop_front();
-            }
+            let evicted = if hist.len() >= 60 {
+                hist.pop_front().map(|old| old.id)
+            } else {
+                None
+            };
             hist.push_back(entry.clone());
+            evicted
+        };
+        {
+            let mut cache = self.audience_cache.write().await;
+            if let Some(old_id) = evicted_id {
+                cache.retain(|(eid, _), _| *eid != old_id);
+            }
+            cache.insert((entry_id, tgt_lang.clone()), translation.clone());
         }
-        self.audience_cache
-            .write()
-            .await
-            .insert((entry_id, tgt_lang.clone()), translation.clone());
 
         let final_msg = serde_json::json!({
             "type": "final",
@@ -592,6 +1027,7 @@ impl AppState {
         let entry = HistoryEntry {
             id: entry_id,
             timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+            elapsed_ms: self.session_start.elapsed().as_millis() as u64,
             source_text: clean.clone(),
             translation: trans.clone(),
             draft_translation: trans.clone(),
@@ -613,17 +1049,23 @@ impl AppState {
             backend: "Tầng 1 • Soniox Cloud Pro (Nghe + Dịch inline)".to_string(),
         };
 
-        {
+        let evicted_id = {
             let mut hist = self.history.write().await;
-            if hist.len() >= 60 {
-                hist.pop_front();
-            }
+            let evicted = if hist.len() >= 60 {
+                hist.pop_front().map(|old| old.id)
+            } else {
+                None
+            };
             hist.push_back(entry.clone());
+            evicted
+        };
+        {
+            let mut cache = self.audience_cache.write().await;
+            if let Some(old_id) = evicted_id {
+                cache.retain(|(eid, _), _| *eid != old_id);
+            }
+            cache.insert((entry_id, tgt_lang.clone()), trans);
         }
-        self.audience_cache
-            .write()
-            .await
-            .insert((entry_id, tgt_lang.clone()), trans);
 
         let _ = self
             .studio_tx
@@ -661,29 +1103,35 @@ impl AppState {
         let cur_mt_mode = self.settings.read().await.mt_mode.clone();
         let active_metal = self.select_metal_for(&cur_mt_mode, &entry.source_lang, &entry.target_lang);
 
-        // Serialize SessionBrain updates in arrival order so learned terms accumulate cleanly
-        let (outcome_res, brain_snap) = {
-            let mut brain = self.brain.lock().await;
-            let res = self
-                .refiner
-                .refine(
-                    &entry.source_text,
-                    &entry.draft_translation,
-                    &entry.source_lang,
-                    &entry.target_lang,
-                    &recent_context,
-                    &mut brain,
-                    &pass2_backend,
-                    &gemini_key,
-                    active_metal,
-                )
-                .await;
-            (res, brain.clone())
+        // Snapshot SessionBrain and RELEASE the lock BEFORE awaiting Gemini/LLM (prevents blocking /api/health, /api/export, /api/settings!)
+        let mut working_brain = {
+            let brain = self.brain.lock().await;
+            brain.clone()
         };
+        let outcome_res = self
+            .refiner
+            .refine(
+                &entry.source_text,
+                &entry.draft_translation,
+                &entry.source_lang,
+                &entry.target_lang,
+                &recent_context,
+                &mut working_brain,
+                &pass2_backend,
+                &gemini_key,
+                active_metal,
+            )
+            .await;
 
         let Ok(outcome) = outcome_res else {
             tracing::warn!("Pass-2 refinement error: {:?}", outcome_res.err());
             return;
+        };
+
+        let brain_snap = {
+            let mut brain = self.brain.lock().await;
+            brain.merge_refine_outcome(&outcome, &entry.source_text);
+            brain.clone()
         };
 
         if outcome.gemini_in_tokens > 0 || outcome.gemini_out_tokens > 0 {
@@ -739,7 +1187,7 @@ impl AppState {
         // Sync refined translation to matching-language QR phones, and re-translate other-language QR phones
         // whenever Pass-2 repaired an ASR phonetic error!
         if outcome.changed {
-            let matching_txs: Vec<mpsc::UnboundedSender<String>> = {
+            let matching_txs: Vec<mpsc::Sender<String>> = {
                 let clients = self.audience_clients.read().await;
                 clients
                     .values()
@@ -758,7 +1206,7 @@ impl AppState {
             })
             .to_string();
             for tx in matching_txs {
-                let _ = tx.send(qr_patch.clone());
+                let _ = tx.try_send(qr_patch.clone());
             }
 
             if source_repaired {
@@ -767,8 +1215,13 @@ impl AppState {
                     .refined_source
                     .clone()
                     .unwrap_or_else(|| updated_entry.source_text.clone());
-                let learned_terms = brain_snap.auto_terms.clone();
-                self.fanout_to_audience(repaired_entry, learned_terms, recent_context, true)
+                // Only inject terms actually matching THIS sentence (never dump all 50 auto_terms into prompt!)
+                let (matched_terms, _) = brain_snap.match_academic_terms(
+                    &repaired_entry.source_text,
+                    &repaired_entry.source_lang,
+                    &repaired_entry.target_lang,
+                );
+                self.fanout_to_audience(repaired_entry, matched_terms, recent_context, true)
                     .await;
             }
         }
@@ -781,7 +1234,7 @@ impl AppState {
         ctx_prev: Vec<String>,
         is_refine_patch: bool,
     ) {
-        let mut by_lang: HashMap<String, Vec<mpsc::UnboundedSender<String>>> = HashMap::new();
+        let mut by_lang: HashMap<String, Vec<mpsc::Sender<String>>> = HashMap::new();
         {
             let clients = self.audience_clients.read().await;
             for c in clients.values() {
@@ -810,8 +1263,33 @@ impl AppState {
                     })
                     .to_string();
                     for tx in senders {
-                        let _ = tx.send(payload.clone());
+                        let _ = tx.try_send(payload.clone());
                     }
+                }
+                continue;
+            }
+
+            // Same-language 0ms / 0đ short-circuit (e.g. guest selected speaker's own language!)
+            if lang == entry.source_lang {
+                self.audience_cache
+                    .write()
+                    .await
+                    .insert((entry.id, lang.clone()), entry.source_text.clone());
+                let msg_type = if is_refine_patch { "refined" } else { "final" };
+                let payload = serde_json::json!({
+                    "type": msg_type,
+                    "id": entry.id,
+                    "timestamp": entry.timestamp,
+                    "source_text": entry.source_text,
+                    "translation": entry.source_text,
+                    "source_lang": entry.source_lang,
+                    "target_lang": lang,
+                    "mt_ms": 0.0,
+                    "backend": "Ngôn ngữ gốc (0ms • 0đ)",
+                })
+                .to_string();
+                for tx in senders {
+                    let _ = tx.try_send(payload.clone());
                 }
                 continue;
             }
@@ -821,18 +1299,62 @@ impl AppState {
             let glossary_c = glossary.clone();
             let ctx_c = ctx_prev.clone();
             tokio::spawn(async move {
+                // Reuse cached translation if already computed for this (entry_id, lang)
+                if !is_refine_patch {
+                    if let Some(cached) = state
+                        .audience_cache
+                        .read()
+                        .await
+                        .get(&(entry_c.id, lang.clone()))
+                        .cloned()
+                    {
+                        let payload = serde_json::json!({
+                            "type": "final",
+                            "id": entry_c.id,
+                            "timestamp": entry_c.timestamp,
+                            "source_text": entry_c.source_text,
+                            "translation": cached,
+                            "source_lang": entry_c.source_lang,
+                            "target_lang": lang,
+                            "mt_ms": 0.0,
+                            "backend": "Cache (0đ)",
+                        })
+                        .to_string();
+                        for tx in senders {
+                            let _ = tx.try_send(payload.clone());
+                        }
+                        return;
+                    }
+                }
+
                 let cur_mt = state.settings.read().await.mt_mode.clone();
                 let is_offline_mode = AppState::is_offline_mt_mode(&cur_mt);
+                // Match 6-language conference terms specifically for THIS guest language!
+                let lang_glossary = {
+                    let brain = state.brain.lock().await;
+                    let (mut pairs, _) = brain.match_academic_terms(
+                        &entry_c.source_text,
+                        &entry_c.source_lang,
+                        &lang,
+                    );
+                    if pairs.is_empty() {
+                        pairs = glossary_c;
+                    }
+                    pairs
+                };
+                let fanout_ctx: Vec<String> = ctx_c.iter().rev().take(2).cloned().collect::<Vec<_>>().into_iter().rev().collect();
                 let result: Result<(String, f64, String)> = if is_offline_mode {
                     if let Some(metal) = state.select_metal_for(&cur_mt, &entry_c.source_lang, &lang) {
                         metal
-                            .translate_full(
+                            .translate_with_priority(
                                 entry_c.source_text.clone(),
                                 entry_c.source_lang.clone(),
                                 lang.clone(),
-                                glossary_c,
-                                ctx_c,
+                                lang_glossary,
+                                fanout_ctx,
                                 String::new(),
+                                None,
+                                MtPriority::Fanout,
                                 None,
                             )
                             .await
@@ -843,27 +1365,79 @@ impl AppState {
                                 (r.translation, r.total_ms, r.backend)
                             })
                     } else {
-                        state
-                            .cloud_mt
-                            .translate_free(&entry_c.source_text, &entry_c.source_lang, &lang)
-                            .await
-                            .map(|r| (r.translation, r.total_ms, r.backend))
+                        tracing::warn!(
+                            "Strict Offline mode: skipping fan-out for unsupported pair {} -> {}",
+                            entry_c.source_lang,
+                            lang
+                        );
+                        Err(anyhow!("Offline model does not support {lang}"))
                     }
                 } else if !is_refine_patch && state.cloud_mt.has_google_key() {
-                    state
+                    let cloud_res = state
                         .cloud_mt
                         .translate(&entry_c.source_text, &entry_c.source_lang, &lang)
-                        .await
-                        .map(|r| (r.translation, r.total_ms, r.backend))
+                        .await;
+                    match cloud_res {
+                        Ok(r) => {
+                            // Guard guest languages too against Cloud Cyrillic/foreign-script leaks!
+                            if crate::refiner::has_foreign_script_leak(&r.translation, &lang) {
+                                if let Some(metal) =
+                                    state.select_metal_for(&cur_mt, &entry_c.source_lang, &lang)
+                                {
+                                    if let Ok(rep) = metal
+                                        .translate_with_priority(
+                                            entry_c.source_text.clone(),
+                                            entry_c.source_lang.clone(),
+                                            lang.clone(),
+                                            lang_glossary,
+                                            fanout_ctx,
+                                            String::new(),
+                                            None,
+                                            MtPriority::Fanout,
+                                            None,
+                                        )
+                                        .await
+                                    {
+                                        if !rep.translation.trim().is_empty()
+                                            && !crate::refiner::has_foreign_script_leak(
+                                                &rep.translation,
+                                                &lang,
+                                            )
+                                        {
+                                            if rep.tokens > 0 {
+                                                state.usage.add_local_metal_tokens(rep.tokens as u64);
+                                            }
+                                            Ok((
+                                                rep.translation,
+                                                ((r.total_ms + rep.total_ms) * 10.0).round() / 10.0,
+                                                format!("{} (Đã chặn lỗi rò chữ Cloud)", rep.backend),
+                                            ))
+                                        } else {
+                                            Ok((r.translation, r.total_ms, r.backend))
+                                        }
+                                    } else {
+                                        Ok((r.translation, r.total_ms, r.backend))
+                                    }
+                                } else {
+                                    Ok((r.translation, r.total_ms, r.backend))
+                                }
+                            } else {
+                                Ok((r.translation, r.total_ms, r.backend))
+                            }
+                        }
+                        Err(e) => Err(e),
+                    }
                 } else if let Some(metal) = state.select_metal_for(&cur_mt, &entry_c.source_lang, &lang) {
                     metal
-                        .translate_full(
+                        .translate_with_priority(
                             entry_c.source_text.clone(),
                             entry_c.source_lang.clone(),
                             lang.clone(),
-                            glossary_c,
-                            ctx_c,
+                            lang_glossary,
+                            fanout_ctx,
                             String::new(),
+                            None,
+                            MtPriority::Fanout,
                             None,
                         )
                         .await
@@ -904,7 +1478,7 @@ impl AppState {
                     })
                     .to_string();
                     for tx in senders {
-                        let _ = tx.send(payload.clone());
+                        let _ = tx.try_send(payload.clone());
                     }
                     state.broadcast_usage();
                 }
@@ -912,7 +1486,107 @@ impl AppState {
         }
     }
 
-    pub async fn backfill_client(self: &Arc<Self>, tx: &mpsc::UnboundedSender<String>, lang: &str) {
+    /// Single-flight cached translation for audience backfill: if 100 guests connect simultaneously
+    /// requesting the same `(entry_id, lang)`, only ONE translation runs and the other 99 await it.
+    async fn backfill_translate_singleflight(
+        self: &Arc<Self>,
+        entry: &HistoryEntry,
+        effective_src: &str,
+        eff_lang: &str,
+        cur_mt: &str,
+        is_offline_mode: bool,
+        allow_offline_local: bool,
+    ) -> Option<String> {
+        if eff_lang == entry.source_lang {
+            return Some(effective_src.to_string());
+        }
+        let key = (entry.id, eff_lang.to_string());
+        if let Some(cached) = self.audience_cache.read().await.get(&key).cloned() {
+            return Some(cached);
+        }
+
+        let (notify, is_leader) = {
+            let mut inflight = self.backfill_inflight.lock().await;
+            if let Some(existing) = inflight.get(&key) {
+                (existing.clone(), false)
+            } else {
+                let n = Arc::new(tokio::sync::Notify::new());
+                inflight.insert(key.clone(), n.clone());
+                (n, true)
+            }
+        };
+
+        if !is_leader {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(15), notify.notified()).await;
+            return self.audience_cache.read().await.get(&key).cloned();
+        }
+
+        let computed: Option<String> = if is_offline_mode {
+            if !allow_offline_local {
+                None
+            } else if let Some(metal) = self.select_metal_for(cur_mt, &entry.source_lang, eff_lang) {
+                metal
+                    .translate_with_priority(
+                        effective_src.to_string(),
+                        entry.source_lang.clone(),
+                        eff_lang.to_string(),
+                        vec![],
+                        vec![],
+                        String::new(),
+                        None,
+                        MtPriority::Backfill,
+                        None,
+                    )
+                    .await
+                    .ok()
+                    .map(|r| r.translation)
+            } else {
+                // Strict Offline mode: do NOT leak to external free endpoint
+                None
+            }
+        } else if self.cloud_mt.has_google_key() {
+            self.cloud_mt
+                .translate(effective_src, &entry.source_lang, eff_lang)
+                .await
+                .ok()
+                .map(|r| r.translation)
+        } else if !allow_offline_local {
+            None
+        } else if let Some(metal) = self.select_metal_for(cur_mt, &entry.source_lang, eff_lang) {
+            metal
+                .translate_with_priority(
+                    effective_src.to_string(),
+                    entry.source_lang.clone(),
+                    eff_lang.to_string(),
+                    vec![],
+                    vec![],
+                    String::new(),
+                    None,
+                    MtPriority::Backfill,
+                    None,
+                )
+                .await
+                .ok()
+                .map(|r| r.translation)
+        } else {
+            None
+        };
+
+        if let Some(ref tr) = computed {
+            self.audience_cache
+                .write()
+                .await
+                .insert(key.clone(), tr.clone());
+        }
+        {
+            let mut inflight = self.backfill_inflight.lock().await;
+            inflight.remove(&key);
+        }
+        notify.notify_waiters();
+        computed
+    }
+
+    pub async fn backfill_client(self: &Arc<Self>, tx: &mpsc::Sender<String>, lang: &str) {
         let entries: Vec<HistoryEntry> = self
             .history
             .read()
@@ -929,6 +1603,8 @@ impl AppState {
         let total_entries = entries.len();
         let allow_offline_from = total_entries.saturating_sub(2);
         let mut offline_translated = 0usize;
+        let cur_mt = self.settings.read().await.mt_mode.clone();
+        let is_offline_mode = Self::is_offline_mt_mode(&cur_mt);
         let mut items = Vec::with_capacity(total_entries);
         for (idx, e) in entries.into_iter().enumerate() {
             let eff_lang = if lang == "main" {
@@ -941,103 +1617,29 @@ impl AppState {
                 .clone()
                 .unwrap_or_else(|| e.source_text.clone());
 
-            let cached_opt = {
-                self.audience_cache
-                    .read()
-                    .await
-                    .get(&(e.id, eff_lang.clone()))
-                    .cloned()
-            };
-            let cur_mt = self.settings.read().await.mt_mode.clone();
-            let is_offline_mode = Self::is_offline_mt_mode(&cur_mt);
             let tr = if eff_lang == e.target_lang {
                 e.translation.clone()
-            } else if let Some(cached) = cached_opt {
-                cached
-            } else if is_offline_mode {
-                if idx < allow_offline_from || offline_translated >= 2 {
-                    e.translation.clone()
-                } else if let Some(metal) = self.select_metal_for(&cur_mt, &e.source_lang, &eff_lang) {
-                    offline_translated += 1;
-                    match metal
-                        .translate_full(
-                            effective_src.clone(),
-                            e.source_lang.clone(),
-                            eff_lang.clone(),
-                            vec![],
-                            vec![],
-                            String::new(),
-                            None,
-                        )
-                        .await
-                    {
-                        Ok(r) => {
-                            self.audience_cache
-                                .write()
-                                .await
-                                .insert((e.id, eff_lang.clone()), r.translation.clone());
-                            r.translation
-                        }
-                        Err(_) => e.translation.clone(),
-                    }
-                } else {
-                    match self
-                        .cloud_mt
-                        .translate_free(&effective_src, &e.source_lang, &eff_lang)
-                        .await
-                    {
-                        Ok(r) => {
-                            self.audience_cache
-                                .write()
-                                .await
-                                .insert((e.id, eff_lang.clone()), r.translation.clone());
-                            r.translation
-                        }
-                        Err(_) => e.translation.clone(),
-                    }
-                }
-            } else if self.cloud_mt.has_google_key() {
-                match self
-                    .cloud_mt
-                    .translate(&effective_src, &e.source_lang, &eff_lang)
-                    .await
-                {
-                    Ok(r) => {
-                        self.audience_cache
-                            .write()
-                            .await
-                            .insert((e.id, eff_lang.clone()), r.translation.clone());
-                        r.translation
-                    }
-                    Err(_) => e.translation.clone(),
-                }
-            } else if idx < allow_offline_from || offline_translated >= 2 {
-                e.translation.clone()
-            } else if let Some(metal) = self.select_metal_for(&cur_mt, &e.source_lang, &eff_lang) {
-                offline_translated += 1;
-                match metal
-                    .translate_full(
-                        effective_src.clone(),
-                        e.source_lang.clone(),
-                        eff_lang.clone(),
-                        vec![],
-                        vec![],
-                        String::new(),
-                        None,
-                    )
-                    .await
-                {
-                    Ok(r) => {
-                        self.audience_cache
-                            .write()
-                            .await
-                            .insert((e.id, eff_lang.clone()), r.translation.clone());
-                        r.translation
-                    }
-                    Err(_) => e.translation.clone(),
-                }
             } else {
-                e.translation.clone()
+                let allow_local = idx >= allow_offline_from && offline_translated < 2;
+                let had_cached = self
+                    .audience_cache
+                    .read()
+                    .await
+                    .contains_key(&(e.id, eff_lang.clone()));
+                let res = self
+                    .backfill_translate_singleflight(
+                        &e,
+                        &effective_src,
+                        &eff_lang,
+                        &cur_mt,
+                        is_offline_mode,
+                        allow_local,
+                    )
+                    .await;
+                if !had_cached && allow_local && res.is_some() {
+                    offline_translated += 1;
+                }
+                res.unwrap_or_else(|| e.translation.clone())
             };
 
             items.push(serde_json::json!({
@@ -1060,7 +1662,7 @@ impl AppState {
             "items": items,
         })
         .to_string();
-        let _ = tx.send(msg);
+        let _ = tx.try_send(msg);
     }
 
     pub async fn start_live_capture(
@@ -1071,7 +1673,9 @@ impl AppState {
         source_lang: String,
         target_lang: String,
     ) -> Result<EngineSettings> {
-        self.stop_live_capture().await;
+        // Serialize start/stop transitions to prevent concurrent pipeline races
+        let _lifecycle = self.lifecycle_lock.lock().await;
+        self.stop_live_capture_unlocked().await;
         if mt_mode == "offline-gemmax2" {
             if let Some(metal) = &self.metal_gemmax2 {
                 metal.warmup_async();
@@ -1084,11 +1688,30 @@ impl AppState {
             metal.warmup_async();
         }
 
-        let (pcm_tx, pcm_rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(64);
-        let (mic, dev_info) = start_mic_capture(device_index, pcm_tx, self.rms_tx.clone())?;
+        let (pcm_tx, pcm_rx) = std::sync::mpsc::sync_channel::<Vec<f32>>(128);
+        let is_browser_source = matches!(
+            device_index,
+            Some(BROWSER_MIC_DEVICE_INDEX) | Some(BROWSER_TAB_DEVICE_INDEX)
+        );
+        let (mic, browser_pcm_tx, dev_info) = if is_browser_source {
+            let label = if device_index == Some(BROWSER_TAB_DEVICE_INDEX) {
+                "Âm thanh Tab / YouTube (Trình duyệt từ xa)".to_string()
+            } else {
+                "Micro trình duyệt (Laptop từ xa)".to_string()
+            };
+            (None, Some(pcm_tx), label)
+        } else {
+            let rms_tx_mic = self.rms_tx.clone();
+            let (m, info) = tokio::task::spawn_blocking(move || {
+                start_mic_capture(device_index, pcm_tx, rms_tx_mic)
+            })
+            .await
+            .map_err(|e| anyhow!("Audio capture spawn error: {e}"))??;
+            (Some(m), None, info)
+        };
 
         if asr_model == "google-cloud-stt" {
-            let api_key = self.cloud_cfg.google_api_key.clone();
+            let api_key = self.cloud_mt.google_key();
             let boost_phrases = self.brain.lock().await.stt_boost_phrases(&source_lang);
             let (audio_tx, audio_rx) = mpsc::channel::<Vec<f32>>(64);
             let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<GoogleStreamEvent>();
@@ -1105,7 +1728,9 @@ impl AppState {
             {
                 Ok(h) => h,
                 Err(e) => {
-                    tokio::task::spawn_blocking(move || mic.stop()).await.ok();
+                    if let Some(m) = mic {
+                        tokio::task::spawn_blocking(move || m.stop()).await.ok();
+                    }
                     return Err(e);
                 }
             };
@@ -1227,18 +1852,29 @@ impl AppState {
                                 })
                                 .to_string();
                                 let _ = state_bg.studio_tx.send(partial_msg.clone());
-                                let aud_txs: Vec<mpsc::UnboundedSender<String>> = {
+                                let aud_txs: Vec<mpsc::Sender<String>> = {
                                     let clients = state_bg.audience_clients.read().await;
                                     clients.values().map(|c| c.tx.clone()).collect()
                                 };
                                 for tx in aud_txs {
-                                    let _ = tx.send(partial_msg.clone());
+                                    let _ = tx.try_send(partial_msg.clone());
                                 }
                             }
 
-                            // Wait-k calm phrase cadence on FREE local Apple M2 Metal GPU (0 đ)!
-                            // Updates smoothly by completed phrase (~1.8–2.2s) instead of frantic 80ms flicker,
-                            // reserving paid Google Cloud Translate v2 strictly for 1 call per finalized sentence.
+                            // Disable mid-sentence local LLM preview on CPU-only builds to prevent queue backlog/latency drift!
+                            #[cfg(any(
+                                target_os = "macos",
+                                feature = "windows-vulkan",
+                                feature = "windows-cuda"
+                            ))]
+                            let allow_local_preview = true;
+                            #[cfg(not(any(
+                                target_os = "macos",
+                                feature = "windows-vulkan",
+                                feature = "windows-cuda"
+                            )))]
+                            let allow_local_preview = false;
+
                             let stable_src = step.rem_confirmed.trim();
                             let wc = stable_src.split_whitespace().count();
                             let elapsed_ms = last_tr_at.elapsed().as_millis();
@@ -1250,7 +1886,8 @@ impl AppState {
                                 .as_ref()
                                 .map(|m| m.is_loaded())
                                 .unwrap_or(false);
-                            if grew_enough
+                            if allow_local_preview
+                                && grew_enough
                                 && elapsed_ms >= 1800
                                 && metal_ready
                                 && !partial_inflight.swap(true, Ordering::SeqCst)
@@ -1274,7 +1911,7 @@ impl AppState {
                                     };
 
                                     if det != tl && gen_ref.load(Ordering::SeqCst) == gen_now {
-                                        let targets: Vec<mpsc::UnboundedSender<String>> = {
+                                        let targets: Vec<mpsc::Sender<String>> = {
                                             let clients = st.audience_clients.read().await;
                                             clients
                                                 .values()
@@ -1298,7 +1935,7 @@ impl AppState {
                                     }
 
                                     // Snapshot active extra audience languages (e.g. kor_Hang, jpn_Jpan)
-                                    let mut extra_by_lang: HashMap<String, Vec<mpsc::UnboundedSender<String>>> = HashMap::new();
+                                    let mut extra_by_lang: HashMap<String, Vec<mpsc::Sender<String>>> = HashMap::new();
                                     {
                                         let clients = st.audience_clients.read().await;
                                         for c in clients.values() {
@@ -1334,7 +1971,7 @@ impl AppState {
                                             })
                                             .to_string();
                                             for tx in senders {
-                                                let _ = tx.send(st_ev.clone());
+                                                let _ = tx.try_send(st_ev.clone());
                                             }
                                             continue;
                                         }
@@ -1422,6 +2059,7 @@ impl AppState {
 
             *self.pipeline.lock().await = Some(ActivePipeline {
                 mic,
+                browser_pcm_tx,
                 asr_thread: Some(bridge_thread),
                 soniox: None,
                 google_grpc: Some(grpc_handle),
@@ -1449,7 +2087,9 @@ impl AppState {
             {
                 Ok(h) => h,
                 Err(e) => {
-                    tokio::task::spawn_blocking(move || mic.stop()).await.ok();
+                    if let Some(m) = mic {
+                        tokio::task::spawn_blocking(move || m.stop()).await.ok();
+                    }
                     return Err(e);
                 }
             };
@@ -1483,6 +2123,21 @@ impl AppState {
             let state_bg = self.clone();
             let tgt_for_partial = target_lang.clone();
             let ev_task = tokio::spawn(async move {
+                // FIFO commit worker preserves strict chronological order for Soniox finals
+                let (commit_tx, mut commit_rx) =
+                    mpsc::unbounded_channel::<(String, String, String, f64)>();
+                let st_commit = state_bg.clone();
+                let commit_worker = tokio::spawn(async move {
+                    while let Some((orig, trans, det, lat)) = commit_rx.recv().await {
+                        if let Err(e) = st_commit
+                            .publish_soniox_final(orig, trans, det, lat)
+                            .await
+                        {
+                            tracing::warn!("Soniox commit error: {e}");
+                        }
+                    }
+                });
+
                 let mut src_stab = PrefixStabilizer::new(110);
                 let mut mt_stab = PrefixStabilizer::new(110);
                 while let Some(ev) = ev_rx.recv().await {
@@ -1523,7 +2178,7 @@ impl AppState {
                                     })
                                     .to_string();
                                     let _ = state_bg.studio_tx.send(st_ev.clone());
-                                    let targets: Vec<mpsc::UnboundedSender<String>> = {
+                                    let targets: Vec<mpsc::Sender<String>> = {
                                         let clients = state_bg.audience_clients.read().await;
                                         clients
                                             .values()
@@ -1532,7 +2187,7 @@ impl AppState {
                                             .collect()
                                     };
                                     for tx in targets {
-                                        let _ = tx.send(st_ev.clone());
+                                        let _ = tx.try_send(st_ev.clone());
                                     }
                                 }
                             }
@@ -1545,12 +2200,7 @@ impl AppState {
                         } => {
                             src_stab.reset();
                             mt_stab.reset();
-                            let st = state_bg.clone();
-                            tokio::spawn(async move {
-                                let _ = st
-                                    .publish_soniox_final(orig, trans, detected_lang, latency_ms)
-                                    .await;
-                            });
+                            let _ = commit_tx.send((orig, trans, detected_lang, latency_ms));
                         }
                         SonioxEvent::Error(err_msg) => {
                             tracing::error!("Soniox runtime error: {err_msg}");
@@ -1567,6 +2217,8 @@ impl AppState {
                         }
                     }
                 }
+                drop(commit_tx);
+                let _ = commit_worker.await;
             });
 
             let mut s = self.settings.write().await;
@@ -1582,6 +2234,7 @@ impl AppState {
 
             *self.pipeline.lock().await = Some(ActivePipeline {
                 mic,
+                browser_pcm_tx,
                 asr_thread: Some(bridge_thread),
                 soniox: Some(soniox_handle),
                 google_grpc: None,
@@ -1594,11 +2247,21 @@ impl AppState {
             return Ok(snap);
         }
 
-        // Offline Pure Rust `sherpa-onnx` path
-        let mut engine = match RustAsrEngine::load(&asr_model, &self.models) {
+        // Offline Pure Rust `sherpa-onnx` path (load ONNX models off the Tokio worker threads!)
+        let asr_model_load = asr_model.clone();
+        let models_load = self.models.clone();
+        let mut engine = match tokio::task::spawn_blocking(move || {
+            RustAsrEngine::load(&asr_model_load, &models_load)
+        })
+        .await
+        .map_err(|e| anyhow!("ASR load join error: {e}"))
+        .and_then(|r| r)
+        {
             Ok(e) => e,
             Err(e) => {
-                tokio::task::spawn_blocking(move || mic.stop()).await.ok();
+                if let Some(m) = mic {
+                    tokio::task::spawn_blocking(move || m.stop()).await.ok();
+                }
                 return Err(e);
             }
         };
@@ -1608,29 +2271,65 @@ impl AppState {
             RustAsrEngine::OfflineVad { name, .. } => name.clone(),
         };
 
+        // FIFO commit worker preserves strict chronological sentence order on Offline ASR
+        let (off_commit_tx, mut off_commit_rx) =
+            mpsc::unbounded_channel::<(String, String, String, f64)>();
+        let st_off_commit = self.clone();
+        let mt_stab = Arc::new(Mutex::new(PrefixStabilizer::new(100)));
+        let extra_mt_stabs = Arc::new(Mutex::new(
+            HashMap::<String, Arc<Mutex<PrefixStabilizer>>>::new(),
+        ));
+        let mt_stab_commit = mt_stab.clone();
+        let extra_stabs_commit = extra_mt_stabs.clone();
+        let off_commit_task = tokio::spawn(async move {
+            while let Some((txt, det, tl, asr_ms)) = off_commit_rx.recv().await {
+                mt_stab_commit.lock().await.reset();
+                extra_stabs_commit.lock().await.clear();
+                if let Err(e) = st_off_commit
+                    .translate_and_publish(txt, Some(det), Some(tl), None, asr_ms)
+                    .await
+                {
+                    tracing::warn!("Offline ASR commit translate error: {e}");
+                }
+            }
+        });
+
         let state_bg = self.clone();
         let rt_handle = tokio::runtime::Handle::current();
         let tgt_l_off = target_lang.clone();
+        let hw_shared = self.asr_hotwords.clone();
+        let hw_ver_shared = self.asr_hotwords_ver.clone();
+        // Seed initial dynamic hotwords from SessionBrain right at capture start
+        self.sync_asr_hotwords().await;
 
         let asr_thread = std::thread::Builder::new()
             .name("auravoice-asr".into())
             .spawn(move || {
-                let mut asr_stab = PrefixStabilizer::new(100);
-                let mt_stab = Arc::new(Mutex::new(PrefixStabilizer::new(100)));
-                let extra_mt_stabs = Arc::new(Mutex::new(HashMap::<String, Arc<Mutex<PrefixStabilizer>>>::new()));
+                let mut applied_hw_ver = u64::MAX;
+                let mut asr_stab = PrefixStabilizer::new(120);
+                let mut clause_committer = ClauseCommitter::new_offline_fast();
                 let turn_gen = Arc::new(AtomicU64::new(1));
                 let partial_inflight = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let mut last_tr_words = 0usize;
                 let mut last_tr_at = std::time::Instant::now()
                     .checked_sub(std::time::Duration::from_secs(5))
                     .unwrap_or_else(std::time::Instant::now);
-                let silence_pad = vec![0.0f32; 4800]; // 0.30s silence padding when ScreenCaptureKit pauses
+                let silence_pad = vec![0.0f32; 4800]; // 0.30s silence padding when Loopback/ScreenCaptureKit pauses
                 let mut idle_ticks = 0u32;
+
+                // Wordly / Interprefy no-flicker standard: emit calm monotonic source words while speaking,
+                // and commit grammatically stable translated clauses (15–25 words via ClauseCommitter)
+                // without mid-sentence English rewrites competing for GPU & eye focus!
+                let allow_local_preview = false;
 
                 loop {
                     let chunk = match pcm_rx.recv_timeout(std::time::Duration::from_millis(300)) {
                         Ok(c) => {
                             idle_ticks = 0;
+                            let rms = (c.iter().map(|&x| x * x).sum::<f32>() / c.len().max(1) as f32).sqrt();
+                            if rms >= 0.004 {
+                                state_bg.usage.add_local_stt_ms(100);
+                            }
                             c
                         }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
@@ -1643,6 +2342,13 @@ impl AppState {
                         }
                         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                     };
+                    let cur_hw_ver = hw_ver_shared.load(Ordering::Relaxed);
+                    if cur_hw_ver != applied_hw_ver {
+                        applied_hw_ver = cur_hw_ver;
+                        if let Ok(phrases) = hw_shared.read() {
+                            engine.set_hotwords(&phrases);
+                        }
+                    }
                     let events = engine.push_audio(&chunk);
                     for ev in events {
                         if !ev.is_final {
@@ -1651,29 +2357,45 @@ impl AppState {
                             if !stab.should_emit {
                                 continue;
                             }
-                            let partial_msg = serde_json::json!({
-                                "type": "asr_partial",
-                                "text": stab.full,
-                                "confirmed": stab.confirmed,
-                                "tentative": stab.tentative,
-                                "detected_lang": ev.detected_lang,
-                                "asr_ms": ev.asr_ms,
-                                "engine_name": ev.engine_name,
-                            })
-                            .to_string();
-                            let _ = state_bg.studio_tx.send(partial_msg.clone());
-                            let aud_txs: Vec<mpsc::UnboundedSender<String>> = {
-                                let guard = state_bg.audience_clients.blocking_read();
-                                guard.values().map(|c| c.tx.clone()).collect()
-                            };
-                            for tx in aud_txs {
-                                let _ = tx.send(partial_msg.clone());
+                            let step = clause_committer.on_partial(&stab.confirmed, &stab.tentative);
+                            if !step.to_commit.is_empty() {
+                                turn_gen.fetch_add(1, Ordering::SeqCst);
+                                last_tr_words = 0;
+                                for clause in step.to_commit {
+                                    let _ = off_commit_tx.send((
+                                        clause,
+                                        ev.detected_lang.clone(),
+                                        tgt_l_off.clone(),
+                                        ev.asr_ms,
+                                    ));
+                                }
+                            }
+                            if !step.rem_full.is_empty() {
+                                let partial_msg = serde_json::json!({
+                                    "type": "asr_partial",
+                                    "text": step.rem_full,
+                                    "confirmed": step.rem_confirmed,
+                                    "tentative": step.rem_tentative,
+                                    "detected_lang": ev.detected_lang,
+                                    "asr_ms": ev.asr_ms,
+                                    "engine_name": ev.engine_name,
+                                })
+                                .to_string();
+                                let _ = state_bg.studio_tx.send(partial_msg.clone());
+                                let aud_txs: Vec<mpsc::Sender<String>> = {
+                                    let guard = state_bg.audience_clients.blocking_read();
+                                    guard.values().map(|c| c.tx.clone()).collect()
+                                };
+                                for tx in aud_txs {
+                                    let _ = tx.try_send(partial_msg.clone());
+                                }
                             }
 
-                            // 100% Free Apple Metal GPU live mid-sentence preview for Offline Pure Rust ASR ($0 API)!
-                            let wc = stab.full.split_whitespace().count();
+                            // Mid-sentence local LLM preview (disabled by default in Calm Conference mode)
+                            let wc = step.rem_full.split_whitespace().count();
                             let elapsed_ms = last_tr_at.elapsed().as_millis();
-                            if wc >= 4
+                            if allow_local_preview
+                                && wc >= 4
                                 && wc >= last_tr_words + 3
                                 && elapsed_ms >= 650
                                 && state_bg.metal_mt.is_some()
@@ -1682,7 +2404,7 @@ impl AppState {
                                 last_tr_words = wc;
                                 last_tr_at = std::time::Instant::now();
                                 let st = state_bg.clone();
-                                let snap_src = stab.full.clone();
+                                let snap_src = step.rem_full.clone();
                                 let det = ev.detected_lang.clone();
                                 let tl = tgt_l_off.clone();
                                 let gen_now = turn_gen.load(Ordering::SeqCst);
@@ -1698,7 +2420,7 @@ impl AppState {
                                     };
 
                                     if det != tl && gen_ref.load(Ordering::SeqCst) == gen_now {
-                                        let targets: Vec<mpsc::UnboundedSender<String>> = {
+                                        let targets: Vec<mpsc::Sender<String>> = {
                                             let clients = st.audience_clients.read().await;
                                             clients
                                                 .values()
@@ -1721,7 +2443,7 @@ impl AppState {
                                         .await;
                                     }
 
-                                    let mut extra_by_lang: HashMap<String, Vec<mpsc::UnboundedSender<String>>> = HashMap::new();
+                                    let mut extra_by_lang: HashMap<String, Vec<mpsc::Sender<String>>> = HashMap::new();
                                     {
                                         let clients = st.audience_clients.read().await;
                                         for c in clients.values() {
@@ -1757,7 +2479,7 @@ impl AppState {
                                             })
                                             .to_string();
                                             for tx in senders {
-                                                let _ = tx.send(st_ev.clone());
+                                                let _ = tx.try_send(st_ev.clone());
                                             }
                                             continue;
                                         }
@@ -1788,26 +2510,20 @@ impl AppState {
                             turn_gen.fetch_add(1, Ordering::SeqCst);
                             asr_stab.reset();
                             last_tr_words = 0;
-                            let mt_stab_reset = mt_stab.clone();
-                            let extra_stabs_reset = extra_mt_stabs.clone();
-                            let st = state_bg.clone();
-                            let tl = tgt_l_off.clone();
-                            rt_handle.spawn(async move {
-                                mt_stab_reset.lock().await.reset();
-                                extra_stabs_reset.lock().await.clear();
-                                let _ = st
-                                    .translate_and_publish(
-                                        ev.text,
-                                        Some(ev.detected_lang),
-                                        Some(tl),
-                                        None,
-                                        ev.asr_ms,
-                                    )
-                                    .await;
-                            });
+                            let norm_final = normalize_vi_caps(&ev.text);
+                            let tails = clause_committer.on_final(&norm_final);
+                            for tail in tails {
+                                let _ = off_commit_tx.send((
+                                    tail,
+                                    ev.detected_lang.clone(),
+                                    tgt_l_off.clone(),
+                                    ev.asr_ms,
+                                ));
+                            }
                         }
                     }
                 }
+                drop(off_commit_tx);
             })?;
 
         let mut s = self.settings.write().await;
@@ -1823,10 +2539,11 @@ impl AppState {
 
         *self.pipeline.lock().await = Some(ActivePipeline {
             mic,
+            browser_pcm_tx,
             asr_thread: Some(asr_thread),
             soniox: None,
             google_grpc: None,
-            soniox_ev_task: None,
+            soniox_ev_task: Some(off_commit_task),
         });
 
         let _ = self.studio_tx.send(
@@ -1835,7 +2552,20 @@ impl AppState {
         Ok(snap)
     }
 
+    pub async fn get_browser_pcm_sender(&self) -> Option<std::sync::mpsc::SyncSender<Vec<f32>>> {
+        self.pipeline
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|p| p.browser_pcm_tx.clone())
+    }
+
     pub async fn stop_live_capture(&self) {
+        let _lifecycle = self.lifecycle_lock.lock().await;
+        self.stop_live_capture_unlocked().await;
+    }
+
+    async fn stop_live_capture_unlocked(&self) {
         let old = self.pipeline.lock().await.take();
         if let Some(p) = old {
             p.stop_async().await;
@@ -1850,12 +2580,13 @@ impl AppState {
         let clients = self.audience_clients.read().await;
         let stop_msg = serde_json::json!({ "type": "live_end" }).to_string();
         for c in clients.values() {
-            let _ = c.tx.send(stop_msg.clone());
+            let _ = c.tx.try_send(stop_msg.clone());
         }
     }
 }
 
-/// Emits one calm Wait-k stabilized phrase preview on free local Apple M2 Metal GPU (`0 đ`).
+/// Emits one calm Wait-k stabilized phrase preview on GPU-accelerated local MT with pre-execution
+/// and per-token cancellation via `gen_ref` / `gen_now`.
 #[allow(clippy::too_many_arguments)]
 async fn run_metal_preview_stream(
     st: &Arc<AppState>,
@@ -1867,13 +2598,13 @@ async fn run_metal_preview_stream(
     gen_ref: &Arc<AtomicU64>,
     stab_mutex: Arc<Mutex<PrefixStabilizer>>,
     send_studio: bool,
-    targets: Vec<mpsc::UnboundedSender<String>>,
+    targets: Vec<mpsc::Sender<String>>,
 ) {
-    if !metal.supports_pair(det, tgt_lang) {
+    if !metal.supports_pair(det, tgt_lang) || gen_ref.load(Ordering::SeqCst) != gen_now {
         return;
     }
     if let Ok(res) = metal
-        .translate_full(
+        .translate_with_priority(
             snap_src.to_string(),
             det.to_string(),
             tgt_lang.to_string(),
@@ -1881,6 +2612,8 @@ async fn run_metal_preview_stream(
             vec![],
             String::new(),
             None,
+            MtPriority::Preview,
+            Some((gen_ref.clone(), gen_now)),
         )
         .await
     {
@@ -1913,7 +2646,7 @@ async fn run_metal_preview_stream(
             let _ = st.studio_tx.send(st_ev.clone());
         }
         for tx in &targets {
-            let _ = tx.send(st_ev.clone());
+            let _ = tx.try_send(st_ev.clone());
         }
     }
 }
@@ -2124,5 +2857,344 @@ mod e2e_tests {
             assert!(last.translation.to_lowercase().contains("biến dạng dẻo"));
             assert!(last.translation.to_lowercase().contains("tổng quan tài liệu"));
         }
+    }
+
+    #[test]
+    fn test_sanitize_room_id_vietnamese_slugs() {
+        assert_eq!(
+            sanitize_room_id("Hội thảo Kiến trúc Bền vững 2026"),
+            "hoi-thao-kien-truc-ben-vung-2026"
+        );
+        assert_eq!(sanitize_room_id("Phòng B201 — ĐH Nhật Bản"), "phong-b201-dh-nhat-ban");
+        assert_eq!(sanitize_room_id("   Hội trường   A!!!  "), "hoi-truong-a");
+        assert_eq!(sanitize_room_id("!!!"), "");
+    }
+
+    #[tokio::test]
+    async fn test_room_manager_multi_room_isolation_and_pin() {
+        let mgr = RoomManager::new_for_unit_test(18899);
+        assert_eq!(mgr.list_rooms().await.len(), 1);
+
+        let room_a = mgr
+            .create_room(
+                "Hội trường A".to_string(),
+                None,
+                Some("2026".to_string()),
+                Some("vie_Latn".to_string()),
+                Some("eng_Latn".to_string()),
+                Some("cloud-google".to_string()),
+            )
+            .await
+            .expect("create room A");
+        let room_b = mgr
+            .create_room(
+                "Phòng B201 — Nhật Bản".to_string(),
+                None,
+                None,
+                Some("vie_Latn".to_string()),
+                Some("jpn_Jpan".to_string()),
+                Some("cloud-google".to_string()),
+            )
+            .await
+            .expect("create room B");
+
+        assert_eq!(room_a.room_id, "hoi-truong-a");
+        assert_eq!(room_b.room_id, "phong-b201-nhat-ban");
+        assert!(room_a.has_pin().await);
+        assert!(!room_a.verify_pin(None).await);
+        assert!(!room_a.verify_pin(Some("0000")).await);
+        assert!(room_a.verify_pin(Some("2026")).await);
+        assert!(!room_b.has_pin().await);
+        assert!(room_b.verify_pin(None).await);
+
+        // Settings & audience must be 100% isolated between rooms
+        assert_eq!(room_a.settings.read().await.target_lang, "eng_Latn");
+        assert_eq!(room_b.settings.read().await.target_lang, "jpn_Jpan");
+        let (_cid_a, mut rx_a) = room_a.register_audience("eng_Latn".to_string()).await;
+        let (_cid_b, mut rx_b) = room_b.register_audience("jpn_Jpan".to_string()).await;
+        assert_eq!(room_a.audience_clients.read().await.len(), 1);
+        assert_eq!(room_b.audience_clients.read().await.len(), 1);
+        assert_eq!(mgr.total_audience().await, 2);
+
+        // Shared Google API key update must propagate to all rooms immediately
+        mgr.core.cloud_mt.set_google_key("TEST_SHARED_KEY_999");
+        assert_eq!(room_a.cloud_mt.google_key(), "TEST_SHARED_KEY_999");
+        assert_eq!(room_b.cloud_mt.google_key(), "TEST_SHARED_KEY_999");
+
+        // Deleting default room must fail; wrong PIN must fail; correct PIN deletes & notifies
+        assert!(mgr.delete_room("default", None, false).await.is_err());
+        assert!(mgr.delete_room("hoi-truong-a", Some("wrong"), false).await.is_err());
+        mgr.delete_room("hoi-truong-a", Some("2026"), false)
+            .await
+            .expect("delete room A with right PIN");
+        assert!(mgr.get_room(Some("hoi-truong-a")).await.is_none());
+        assert!(mgr.get_room(Some("phong-b201-nhat-ban")).await.is_some());
+
+        // Audience in deleted room A receives room_closed while room B stays untouched
+        let mut msgs_a = Vec::new();
+        while let Ok(m) = rx_a.try_recv() {
+            msgs_a.push(m);
+        }
+        assert!(
+            msgs_a.iter().any(|m| m.contains("room_closed")),
+            "expected room_closed in {msgs_a:?}"
+        );
+        assert!(rx_b.try_recv().is_err());
+    }
+}
+
+/// Multi-Room Conference Coordinator sharing one GPU/Cloud core across isolated rooms.
+pub struct RoomManager {
+    pub core: Arc<SharedCore>,
+    rooms: RwLock<BTreeMap<String, Arc<AppState>>>,
+    next_auto_id: AtomicU64,
+}
+
+impl RoomManager {
+    pub const MAX_ROOMS: usize = 24;
+
+    pub fn new_with_options(
+        port: u16,
+        cold_start_ms: f64,
+        lan_ip_override: Option<String>,
+        admin_token: Option<String>,
+    ) -> Arc<Self> {
+        let core =
+            SharedCore::new_with_options(port, cold_start_ms, lan_ip_override, admin_token, true);
+        let default_room = AppState::from_shared_core(
+            &core,
+            "default".to_string(),
+            "Hội trường chính".to_string(),
+            None,
+            None,
+            None,
+            None,
+        );
+        let mut map = BTreeMap::new();
+        map.insert("default".to_string(), default_room);
+        Arc::new(Self {
+            core,
+            rooms: RwLock::new(map),
+            next_auto_id: AtomicU64::new(1),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn new_for_unit_test(port: u16) -> Arc<Self> {
+        let core = SharedCore::new_with_options(port, 0.5, Some("127.0.0.1".to_string()), None, false);
+        let default_room = AppState::from_shared_core(
+            &core,
+            "default".to_string(),
+            "Hội trường chính".to_string(),
+            None,
+            None,
+            None,
+            None,
+        );
+        let mut map = BTreeMap::new();
+        map.insert("default".to_string(), default_room);
+        Arc::new(Self {
+            core,
+            rooms: RwLock::new(map),
+            next_auto_id: AtomicU64::new(1),
+        })
+    }
+
+    /// Spawn background idle-room reaper (cleans up unused non-default rooms idle > 4 hours).
+    pub fn spawn_idle_reaper(self: &Arc<Self>) {
+        let mgr = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(600));
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                mgr.prune_idle_rooms(4 * 3600).await;
+            }
+        });
+    }
+
+    pub async fn prune_idle_rooms(&self, max_idle_secs: u64) {
+        let candidates: Vec<(String, Arc<AppState>)> = {
+            let guard = self.rooms.read().await;
+            guard
+                .iter()
+                .filter(|(k, _)| k.as_str() != "default")
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        let mut to_remove = Vec::new();
+        for (id, room) in candidates {
+            let running = room.settings.read().await.running;
+            let audience = room.audience_clients.read().await.len();
+            if !running && audience == 0 && room.idle_secs() >= max_idle_secs {
+                to_remove.push(id);
+            }
+        }
+        if !to_remove.is_empty() {
+            let mut guard = self.rooms.write().await;
+            for id in to_remove {
+                if let Some(r) = guard.remove(&id) {
+                    tracing::info!("Auto-pruned idle conference room '{id}'");
+                    r.notify_room_closed().await;
+                }
+            }
+        }
+    }
+
+    pub async fn default_room(&self) -> Arc<AppState> {
+        self.rooms
+            .read()
+            .await
+            .get("default")
+            .cloned()
+            .expect("default room always exists")
+    }
+
+    pub async fn get_room(&self, room_id: Option<&str>) -> Option<Arc<AppState>> {
+        let key = room_id
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "default".to_string());
+        let room = self.rooms.read().await.get(&key).cloned()?;
+        room.touch_activity();
+        Some(room)
+    }
+
+    pub async fn create_room(
+        &self,
+        name: String,
+        custom_slug: Option<String>,
+        pin: Option<String>,
+        source_lang: Option<String>,
+        target_lang: Option<String>,
+        mt_mode: Option<String>,
+    ) -> Result<Arc<AppState>> {
+        let clean_name = name.trim();
+        let display_name = if clean_name.is_empty() {
+            format!("Phiên họp #{}", self.next_auto_id.load(Ordering::Relaxed))
+        } else {
+            clean_name.chars().take(80).collect()
+        };
+
+        let base_slug = custom_slug
+            .as_deref()
+            .map(sanitize_room_id)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                let s = sanitize_room_id(&display_name);
+                if s.is_empty() { None } else { Some(s) }
+            })
+            .unwrap_or_else(|| {
+                let n = self.next_auto_id.fetch_add(1, Ordering::Relaxed);
+                format!("phong-{n}")
+            });
+
+        let mut guard = self.rooms.write().await;
+        if guard.len() >= Self::MAX_ROOMS {
+            return Err(anyhow!(
+                "Đã đạt giới hạn tối đa {} phòng mở song song. Vui lòng đóng bớt phòng không còn sử dụng.",
+                Self::MAX_ROOMS
+            ));
+        }
+
+        let mut slug = if base_slug == "default" {
+            "phong-2".to_string()
+        } else {
+            base_slug.clone()
+        };
+        if guard.contains_key(&slug) {
+            let mut suffix = 2u32;
+            loop {
+                let cand = format!("{slug}-{suffix}");
+                if !guard.contains_key(&cand) {
+                    slug = cand;
+                    break;
+                }
+                suffix += 1;
+            }
+        }
+
+        let room = AppState::from_shared_core(
+            &self.core,
+            slug.clone(),
+            display_name,
+            pin,
+            source_lang,
+            target_lang,
+            mt_mode,
+        );
+        guard.insert(slug.clone(), room.clone());
+        tracing::info!("Created conference room '{slug}' (total rooms: {})", guard.len());
+        Ok(room)
+    }
+
+    pub async fn delete_room(
+        &self,
+        room_id: &str,
+        provided_pin: Option<&str>,
+        bypass_pin: bool,
+    ) -> Result<()> {
+        let key = room_id.trim().to_ascii_lowercase();
+        if key.is_empty() || key == "default" {
+            return Err(anyhow!("Không thể xóa phòng mặc định của hệ thống."));
+        }
+        let target = {
+            let guard = self.rooms.read().await;
+            guard
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| anyhow!("Không tìm thấy phòng '{key}'."))?
+        };
+        if !bypass_pin && !target.verify_pin(provided_pin).await {
+            return Err(anyhow!("Sai mã PIN chủ tọa của phòng này."));
+        }
+        {
+            let mut guard = self.rooms.write().await;
+            guard.remove(&key);
+        }
+        target.stop_live_capture().await;
+        target.notify_room_closed().await;
+        tracing::info!("Closed and removed conference room '{key}'");
+        Ok(())
+    }
+
+    pub async fn list_rooms(&self) -> Vec<RoomSummary> {
+        let rooms: Vec<Arc<AppState>> = {
+            let guard = self.rooms.read().await;
+            let mut list = Vec::with_capacity(guard.len());
+            if let Some(def) = guard.get("default") {
+                list.push(def.clone());
+            }
+            for (k, v) in guard.iter() {
+                if k != "default" {
+                    list.push(v.clone());
+                }
+            }
+            list
+        };
+        let mut out = Vec::with_capacity(rooms.len());
+        for r in rooms {
+            out.push(r.summary().await);
+        }
+        out
+    }
+
+    pub async fn any_room_running(&self) -> bool {
+        let rooms: Vec<Arc<AppState>> = self.rooms.read().await.values().cloned().collect();
+        for r in rooms {
+            if r.settings.read().await.running {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub async fn total_audience(&self) -> usize {
+        let rooms: Vec<Arc<AppState>> = self.rooms.read().await.values().cloned().collect();
+        let mut total = 0usize;
+        for r in rooms {
+            total += r.audience_clients.read().await.len();
+        }
+        total
     }
 }

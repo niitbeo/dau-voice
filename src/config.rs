@@ -41,14 +41,21 @@ pub fn find_lang(code: &str) -> &'static LangInfo {
         .unwrap_or(&LANGUAGES[1])
 }
 
+/// Strict whitelist for audience WebSocket language selection (prevents DoS/billing amplification).
+pub fn is_valid_lang_code(code: &str) -> bool {
+    code == "main" || LANGUAGES.iter().any(|l| l.code == code)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DiscoveredModels {
     pub cache_root: PathBuf,
     pub zipformer_vi: Option<PathBuf>,
     pub zipformer_vi_70k: Option<PathBuf>,
     pub zipformer_multi: Option<PathBuf>,
+    pub zipformer_fr: Option<PathBuf>,
     pub whisper_turbo: Option<PathBuf>,
     pub moonshine_en: Option<PathBuf>,
+    pub moonshine_zh: Option<PathBuf>,
     pub moonshine_ja: Option<PathBuf>,
     pub moonshine_ko: Option<PathBuf>,
     pub silero_vad: Option<PathBuf>,
@@ -72,22 +79,28 @@ impl DiscoveredModels {
         let silero_vad = whisper_turbo
             .as_ref()
             .map(|d| d.join("silero_vad_v5.onnx"))
-            .filter(|p| p.is_file());
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                let top = models.join("silero_vad_v5.onnx");
+                if top.is_file() { Some(top) } else { None }
+            });
 
-        let hy_mt2_gguf = dir_if("hy-mt2-1.8b-gguf")
-            .map(|d| d.join("Hy-MT2-1.8B-Q4_K_M.gguf"))
-            .filter(|p| p.is_file());
-
-        let gemmax2_2b_gguf = dir_if("gemmax2-28-2b-gguf")
-            .map(|d| d.join("GemmaX2-28-2B-v0.1.Q4_K_M.gguf"))
-            .filter(|p| p.is_file());
-
-        let hy_mt15_7b_gguf = dir_if("hy-mt1.5-7b-gguf").and_then(|d| {
-            let preferred = d.join("HY-MT1.5-7B-Q4_K_M.gguf");
-            if preferred.is_file() {
-                return Some(preferred);
+        // Prefer highest-fidelity Hy-MT3 / Hy-MT2 1.8B GGUF (Q8_0 > Q6_K > Q4_K_M)
+        let find_best_hymt_18b = |dir: &Path| -> Option<PathBuf> {
+            for preferred in [
+                "Hy-MT3-1.8B-Q8_0.gguf",
+                "Hy-MT3-1.8B-Q6_K.gguf",
+                "Hy-MT3-1.8B-Q4_K_M.gguf",
+                "Hy-MT2-1.8B-Q8_0.gguf",
+                "Hy-MT2-1.8B-Q6_K.gguf",
+                "Hy-MT2-1.8B-Q4_K_M.gguf",
+            ] {
+                let p = dir.join(preferred);
+                if p.is_file() {
+                    return Some(p);
+                }
             }
-            std::fs::read_dir(&d)
+            std::fs::read_dir(dir)
                 .ok()?
                 .flatten()
                 .map(|e| e.path())
@@ -98,18 +111,56 @@ impl DiscoveredModels {
                             .map(|ext| ext.eq_ignore_ascii_case("gguf"))
                             .unwrap_or(false)
                 })
-        });
+        };
 
+        let hy_mt2_gguf = dir_if("hy-mt3-1.8b-gguf")
+            .and_then(|d| find_best_hymt_18b(&d))
+            .or_else(|| dir_if("hy-mt2-1.8b-gguf").and_then(|d| find_best_hymt_18b(&d)));
+
+        let gemmax2_2b_gguf = dir_if("gemmax2-28-2b-gguf")
+            .map(|d| d.join("GemmaX2-28-2B-v0.1.Q4_K_M.gguf"))
+            .filter(|p| p.is_file());
+
+        let hy_mt15_7b_gguf = dir_if("hy-mt3-7b-gguf")
+            .or_else(|| dir_if("hy-mt1.5-7b-gguf"))
+            .and_then(|d| {
+                for preferred in [
+                    "Hy-MT3-7B-Q4_K_M.gguf",
+                    "Hy-MT2-7B-Q4_K_M.gguf",
+                    "HY-MT1.5-7B-Q4_K_M.gguf",
+                ] {
+                    let p = d.join(preferred);
+                    if p.is_file() {
+                        return Some(p);
+                    }
+                }
+                std::fs::read_dir(&d)
+                    .ok()?
+                    .flatten()
+                    .map(|e| e.path())
+                    .find(|p| {
+                        p.is_file()
+                            && p.extension()
+                                .and_then(|s| s.to_str())
+                                .map(|ext| ext.eq_ignore_ascii_case("gguf"))
+                                .unwrap_or(false)
+                    })
+            });
+
+        let zipformer_vi = dir_if("zipformer-30m-streaming-vi")
+            .or_else(|| dir_if("sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"));
         let zipformer_vi_70k = dir_if("sherpa-onnx-zipformer-vi-int8-2025-04-20")
             .or_else(|| dir_if("sherpa-onnx-zipformer-vi-2025-04-20"));
 
         Self {
             cache_root,
-            zipformer_vi: dir_if("zipformer-30m-streaming-vi"),
+            zipformer_vi,
             zipformer_vi_70k,
             zipformer_multi: dir_if("sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"),
+            zipformer_fr: dir_if("sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06"),
             whisper_turbo,
             moonshine_en: dir_if("sherpa-onnx-moonshine-base-en-quantized-2026-02-27"),
+            moonshine_zh: dir_if("sherpa-onnx-moonshine-base-zh-quantized-2026-02-27"),
             moonshine_ja: dir_if("sherpa-onnx-moonshine-base-ja-quantized-2026-02-27"),
             moonshine_ko: dir_if("sherpa-onnx-moonshine-tiny-ko-quantized-2026-02-27"),
             silero_vad,
@@ -131,13 +182,18 @@ pub struct SharedCloudConfig {
 }
 
 impl SharedCloudConfig {
-    /// Read-only load from existing VOICERECORE cloud_config.json (never modifies VOICERECORE files).
+    /// Read-only load from existing VOICERECORE cloud_config.json (UTF-8 BOM safe for Windows Notepad/PowerShell).
     pub fn load_readonly(cache_root: &Path) -> Self {
         let path = cache_root.join("cloud_config.json");
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return Self::default();
         };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        Self::parse_json_str(&raw)
+    }
+
+    pub fn parse_json_str(raw: &str) -> Self {
+        let clean_raw = raw.trim_start_matches('\u{FEFF}').trim();
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(clean_raw) else {
             return Self::default();
         };
         let provider_key = |prov: &str, flat: &str| -> String {
@@ -156,6 +212,32 @@ impl SharedCloudConfig {
             gemini_api_key: provider_key("gemini", "gemini_api_key"),
         }
     }
+
+    /// Persist Google Cloud API key to local user cache as clean UTF-8 (no BOM), preserving other keys.
+    pub fn save_google_key(cache_root: &Path, api_key: &str) -> anyhow::Result<()> {
+        std::fs::create_dir_all(cache_root)?;
+        let path = cache_root.join("cloud_config.json");
+        let mut root: serde_json::Value = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(raw.trim_start_matches('\u{FEFF}')).ok())
+            .filter(|v: &serde_json::Value| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let clean_key = api_key.trim();
+        if let Some(obj) = root.as_object_mut() {
+            obj.insert("google_api_key".to_string(), serde_json::json!(clean_key));
+            let providers = obj
+                .entry("providers".to_string())
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(p_obj) = providers.as_object_mut() {
+                p_obj.insert(
+                    "google".to_string(),
+                    serde_json::json!({ "api_key": clean_key }),
+                );
+            }
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(&root)?)?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -171,7 +253,7 @@ impl SharedGlossary {
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return Self::default();
         };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.trim_start_matches('\u{FEFF}')) else {
             return Self::default();
         };
         if !v.get("enabled").and_then(|b| b.as_bool()).unwrap_or(true) {
@@ -213,14 +295,43 @@ impl SharedGlossary {
     pub fn apply_asr_fixes(&self, text: &str) -> String {
         let mut s = text.to_string();
         for (wrong, right) in &self.asr_fixes {
-            if !wrong.is_empty() && s.to_lowercase().contains(&wrong.to_lowercase()) {
-                // Case-insensitive simple replace
-                let lower = s.to_lowercase();
-                let w_low = wrong.to_lowercase();
-                if let Some(pos) = lower.find(&w_low) {
-                    if s.is_char_boundary(pos) && s.is_char_boundary(pos + wrong.len()) {
-                        s.replace_range(pos..pos + wrong.len(), right);
-                    }
+            let needle_lower = wrong.trim().to_lowercase();
+            if needle_lower.is_empty() {
+                continue;
+            }
+            let needle_chars = needle_lower.chars().count();
+            let mut search_from = 0usize;
+            while search_from < s.len() {
+                let slice = &s[search_from..];
+                let lower_slice = slice.to_lowercase();
+                let Some(rel_pos) = lower_slice.find(&needle_lower) else {
+                    break;
+                };
+                let char_idx = lower_slice[..rel_pos].chars().count();
+                let Some((b_start, _)) = slice.char_indices().nth(char_idx) else {
+                    break;
+                };
+                let start_byte = search_from + b_start;
+                let end_byte = slice
+                    .char_indices()
+                    .nth(char_idx + needle_chars)
+                    .map(|(b, _)| search_from + b)
+                    .unwrap_or(s.len());
+                let before_ok = s[..start_byte]
+                    .chars()
+                    .next_back()
+                    .map(|c| !c.is_alphanumeric())
+                    .unwrap_or(true);
+                let after_ok = s[end_byte..]
+                    .chars()
+                    .next()
+                    .map(|c| !c.is_alphanumeric())
+                    .unwrap_or(true);
+                if before_ok && after_ok {
+                    s.replace_range(start_byte..end_byte, right);
+                    search_from = start_byte + right.len();
+                } else {
+                    search_from = end_byte;
                 }
             }
         }
@@ -254,7 +365,44 @@ pub fn current_rss_mb() -> f64 {
     0.0
 }
 
-#[cfg(not(unix))]
+#[cfg(target_os = "windows")]
+pub fn current_rss_mb() -> f64 {
+    #[repr(C)]
+    #[allow(non_snake_case)]
+    struct ProcessMemoryCounters {
+        cb: u32,
+        PageFaultCount: u32,
+        PeakWorkingSetSize: usize,
+        WorkingSetSize: usize,
+        QuotaPeakPagedPoolUsage: usize,
+        QuotaPagedPoolUsage: usize,
+        QuotaPeakNonPagedPoolUsage: usize,
+        QuotaNonPagedPoolUsage: usize,
+        PagefileUsage: usize,
+        PeakPagefileUsage: usize,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut std::ffi::c_void,
+            ppsmem_counters: *mut ProcessMemoryCounters,
+            cb: u32,
+        ) -> i32;
+    }
+    let mut pmc = std::mem::MaybeUninit::<ProcessMemoryCounters>::zeroed();
+    let size = std::mem::size_of::<ProcessMemoryCounters>() as u32;
+    unsafe {
+        (*pmc.as_mut_ptr()).cb = size;
+        if K32GetProcessMemoryInfo(GetCurrentProcess(), pmc.as_mut_ptr(), size) != 0 {
+            let ws = (*pmc.as_ptr()).WorkingSetSize as f64;
+            return (ws / (1024.0 * 1024.0) * 10.0).round() / 10.0;
+        }
+    }
+    0.0
+}
+
+#[cfg(not(any(unix, target_os = "windows")))]
 pub fn current_rss_mb() -> f64 {
     0.0
 }
@@ -269,15 +417,61 @@ pub fn current_binary_size_mb() -> f64 {
 }
 
 pub fn detect_lan_ip() -> String {
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                let ip = addr.ip().to_string();
-                if !ip.starts_with("127.") {
-                    return ip;
+    // Probe external route first, then common RFC1918 gateways for offline conference LANs
+    for probe in [
+        "8.8.8.8:80",
+        "192.168.1.1:80",
+        "192.168.0.1:80",
+        "10.0.0.1:80",
+        "172.16.0.1:80",
+    ] {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(probe).is_ok() {
+                if let Ok(addr) = sock.local_addr() {
+                    let ip = addr.ip().to_string();
+                    if !ip.starts_with("127.") && ip != "0.0.0.0" {
+                        return ip;
+                    }
                 }
             }
         }
     }
     "127.0.0.1".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_valid_lang_code_whitelist() {
+        assert!(is_valid_lang_code("main"));
+        assert!(is_valid_lang_code("vie_Latn"));
+        assert!(is_valid_lang_code("eng_Latn"));
+        assert!(is_valid_lang_code("lao_Laoo"));
+        assert!(!is_valid_lang_code("evil_lang"));
+        assert!(!is_valid_lang_code(""));
+        assert!(!is_valid_lang_code("en"));
+    }
+
+    #[test]
+    fn test_apply_asr_fixes_unicode_safe_whole_word() {
+        let g = SharedGlossary {
+            asr_fixes: vec![("ti thon".into(), "Python".into())],
+            term_locks: vec![],
+        };
+        assert_eq!(
+            g.apply_asr_fixes("Học TI THON và ti thon rất nhanh"),
+            "Học Python và Python rất nhanh"
+        );
+        // Should not replace partial word
+        assert_eq!(g.apply_asr_fixes("anti thonx"), "anti thonx");
+    }
+
+    #[test]
+    fn test_cloud_config_handles_utf8_bom() {
+        let bom_json = "\u{FEFF}{\"google_api_key\": \"AIzaTestKey123\", \"providers\": {\"google\": {\"api_key\": \"AIzaTestKey123\"}}}";
+        let cfg = SharedCloudConfig::parse_json_str(bom_json);
+        assert_eq!(cfg.google_api_key, "AIzaTestKey123");
+    }
 }

@@ -37,8 +37,11 @@ pub struct UsageSnapshot {
 pub struct ApiUsageTracker {
     google_stt_ms: AtomicU64,
     soniox_stt_ms: AtomicU64,
+    local_stt_ms: AtomicU64,
     translate_chars: AtomicU64,
     translate_calls: AtomicU64,
+    local_translate_chars: AtomicU64,
+    local_translate_calls: AtomicU64,
     gemini_in_tokens: AtomicU64,
     gemini_out_tokens: AtomicU64,
     local_metal_tokens: AtomicU64,
@@ -57,9 +60,18 @@ impl ApiUsageTracker {
         self.soniox_stt_ms.fetch_add(ms, Ordering::Relaxed);
     }
 
+    pub fn add_local_stt_ms(&self, ms: u64) {
+        self.local_stt_ms.fetch_add(ms, Ordering::Relaxed);
+    }
+
     pub fn add_translate_chars(&self, chars: u64) {
         self.translate_chars.fetch_add(chars, Ordering::Relaxed);
         self.translate_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn add_local_translate_chars(&self, chars: u64) {
+        self.local_translate_chars.fetch_add(chars, Ordering::Relaxed);
+        self.local_translate_calls.fetch_add(1, Ordering::Relaxed);
     }
 
     pub fn add_gemini_tokens(&self, in_tok: u64, out_tok: u64) {
@@ -74,8 +86,11 @@ impl ApiUsageTracker {
     pub fn reset(&self) {
         self.google_stt_ms.store(0, Ordering::Relaxed);
         self.soniox_stt_ms.store(0, Ordering::Relaxed);
+        self.local_stt_ms.store(0, Ordering::Relaxed);
         self.translate_chars.store(0, Ordering::Relaxed);
         self.translate_calls.store(0, Ordering::Relaxed);
+        self.local_translate_chars.store(0, Ordering::Relaxed);
+        self.local_translate_calls.store(0, Ordering::Relaxed);
         self.gemini_in_tokens.store(0, Ordering::Relaxed);
         self.gemini_out_tokens.store(0, Ordering::Relaxed);
         self.local_metal_tokens.store(0, Ordering::Relaxed);
@@ -84,15 +99,18 @@ impl ApiUsageTracker {
     pub fn snapshot(&self) -> UsageSnapshot {
         let g_ms = self.google_stt_ms.load(Ordering::Relaxed);
         let s_ms = self.soniox_stt_ms.load(Ordering::Relaxed);
+        let l_stt_ms = self.local_stt_ms.load(Ordering::Relaxed);
         let tr_chars = self.translate_chars.load(Ordering::Relaxed);
         let tr_calls = self.translate_calls.load(Ordering::Relaxed);
+        let l_tr_chars = self.local_translate_chars.load(Ordering::Relaxed);
+        let l_tr_calls = self.local_translate_calls.load(Ordering::Relaxed);
         let gem_in = self.gemini_in_tokens.load(Ordering::Relaxed);
         let gem_out = self.gemini_out_tokens.load(Ordering::Relaxed);
         let metal_tok = self.local_metal_tokens.load(Ordering::Relaxed);
 
         let stt_google_sec = g_ms as f64 / 1000.0;
         let stt_soniox_sec = s_ms as f64 / 1000.0;
-        let stt_seconds = stt_google_sec + stt_soniox_sec;
+        let stt_seconds = stt_google_sec + stt_soniox_sec + (l_stt_ms as f64 / 1000.0);
 
         let translate_est_tokens = if tr_chars > 0 { (tr_chars + 3) / 4 } else { 0 };
         let gemini_tokens = gem_in + gem_out;
@@ -109,8 +127,8 @@ impl ApiUsageTracker {
             stt_seconds,
             stt_google_sec,
             stt_soniox_sec,
-            translate_chars: tr_chars,
-            translate_calls: tr_calls,
+            translate_chars: tr_chars + l_tr_chars,
+            translate_calls: tr_calls + l_tr_calls,
             translate_est_tokens,
             gemini_in_tokens: gem_in,
             gemini_out_tokens: gem_out,

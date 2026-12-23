@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 
 pub const SYSTEM_AUDIO_DEVICE_INDEX: usize = 999;
+pub const BROWSER_MIC_DEVICE_INDEX: usize = 1001;
+pub const BROWSER_TAB_DEVICE_INDEX: usize = 1002;
 
 #[cfg(target_os = "macos")]
 pub fn find_macos_system_helper() -> Option<PathBuf> {
@@ -88,23 +90,83 @@ pub fn list_input_devices() -> Vec<AudioDeviceInfo> {
     out
 }
 
-/// Linear resampler from arbitrary input rate (e.g. 48000 / 44100 Hz) to 16000 Hz mono f32.
-fn resample_to_16k(mono: &[f32], src_rate: u32) -> Vec<f32> {
-    if src_rate == 16000 || mono.is_empty() {
-        return mono.to_vec();
+/// Continuous-phase stateful resampler with cascaded 1-pole anti-aliasing pre-filter.
+/// Avoids high-frequency aliasing (`48kHz -> 16kHz`) and eliminates sample drift across
+/// `44.1kHz` callback boundaries without per-callback allocations.
+struct Resampler16k {
+    src_rate: u32,
+    ratio: f64,
+    phase: f64,
+    prev_sample: f32,
+    has_prev: bool,
+    lp1: f32,
+    lp2: f32,
+    lp_alpha: f32,
+    use_lp: bool,
+}
+
+impl Resampler16k {
+    fn new(src_rate: u32) -> Self {
+        let rate = src_rate.max(1);
+        let ratio = rate as f64 / 16000.0;
+        // Cutoff near 7.2 kHz (< 8 kHz Nyquist of 16 kHz) when downsampling > 1.15x
+        let use_lp = rate > 18_400;
+        let rc = 1.0 / (2.0 * std::f32::consts::PI * 7200.0);
+        let dt = 1.0 / (rate as f32);
+        let lp_alpha = (dt / (rc + dt)).clamp(0.05, 1.0);
+        Self {
+            src_rate: rate,
+            ratio,
+            phase: 0.0,
+            prev_sample: 0.0,
+            has_prev: false,
+            lp1: 0.0,
+            lp2: 0.0,
+            lp_alpha,
+            use_lp,
+        }
     }
-    let ratio = src_rate as f64 / 16000.0;
-    let out_len = ((mono.len() as f64) / ratio).floor() as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let pos = (i as f64) * ratio;
-        let idx = pos as usize;
-        let frac = (pos - idx as f64) as f32;
-        let s0 = mono[idx.min(mono.len() - 1)];
-        let s1 = mono[(idx + 1).min(mono.len() - 1)];
-        out.push(s0 + (s1 - s0) * frac);
+
+    fn process(&mut self, mono: &[f32], out: &mut Vec<f32>) {
+        if mono.is_empty() {
+            return;
+        }
+        if self.src_rate == 16000 {
+            out.extend_from_slice(mono);
+            return;
+        }
+        // Apply anti-aliasing pre-filter in-place via streaming state & linearly interpolate
+        let mut filtered_prev = self.prev_sample;
+        for (i, &raw) in mono.iter().enumerate() {
+            let cur = if self.use_lp {
+                self.lp1 += self.lp_alpha * (raw - self.lp1);
+                self.lp2 += self.lp_alpha * (self.lp1 - self.lp2);
+                self.lp2
+            } else {
+                raw
+            };
+            if !self.has_prev {
+                self.prev_sample = cur;
+                filtered_prev = cur;
+                self.has_prev = true;
+                if self.phase <= 0.0 {
+                    out.push(cur);
+                    self.phase += self.ratio;
+                }
+                continue;
+            }
+            // Emit any output samples whose phase falls in [i_prev, i_cur] (relative interval [0.0, 1.0])
+            while self.phase <= 1.0 {
+                let frac = self.phase.clamp(0.0, 1.0) as f32;
+                out.push(filtered_prev + (cur - filtered_prev) * frac);
+                self.phase += self.ratio;
+            }
+            self.phase -= 1.0;
+            filtered_prev = cur;
+            let _ = i;
+        }
+        self.prev_sample = filtered_prev;
     }
-    out
 }
 
 pub struct MicCaptureHandle {
@@ -250,32 +312,43 @@ fn start_cpal_capture(
             let stream_config: cpal::StreamConfig = cfg.into();
 
             let mut acc_16k: Vec<f32> = Vec::with_capacity(3200);
-            let mut handle_samples = move |mono: Vec<f32>| {
+            let mut resampler = Resampler16k::new(src_rate);
+            let mut dropped_chunks: u64 = 0;
+            let mut handle_samples = move |mono: &[f32]| {
                 if mono.is_empty() {
                     return;
                 }
-                let resampled = resample_to_16k(&mono, src_rate);
-                acc_16k.extend_from_slice(&resampled);
+                resampler.process(mono, &mut acc_16k);
                 // Emit every 1600 samples (100 ms @ 16 kHz)
                 while acc_16k.len() >= 1600 {
                     let chunk: Vec<f32> = acc_16k.drain(..1600).collect();
                     let sum_sq: f32 = chunk.iter().map(|s| s * s).sum();
                     let rms = (sum_sq / chunk.len() as f32).sqrt().min(1.0);
                     let _ = rms_tx.send(rms);
-                    let _ = pcm_tx.try_send(chunk);
+                    if pcm_tx.try_send(chunk).is_err() {
+                        dropped_chunks += 1;
+                        if dropped_chunks == 1 || dropped_chunks == 10 || dropped_chunks % 50 == 0 {
+                            tracing::warn!(
+                                "Audio PCM channel full — dropped {} chunk(s) (100ms each); ASR thread overloaded",
+                                dropped_chunks
+                            );
+                        }
+                    }
                 }
             };
 
             let err_fn = |err| tracing::warn!("cpal stream error: {err}");
+            let mut mono_buf: Vec<f32> = Vec::with_capacity(2048);
             let stream_res = match sample_format {
                 cpal::SampleFormat::F32 => device.build_input_stream(
                     stream_config,
                     move |data: &[f32], _| {
-                        let mono: Vec<f32> = data
-                            .chunks(channels)
-                            .map(|fr| fr.iter().copied().sum::<f32>() / channels as f32)
-                            .collect();
-                        handle_samples(mono);
+                        mono_buf.clear();
+                        let inv_ch = 1.0 / (channels.max(1) as f32);
+                        for fr in data.chunks(channels.max(1)) {
+                            mono_buf.push(fr.iter().copied().sum::<f32>() * inv_ch);
+                        }
+                        handle_samples(&mono_buf);
                     },
                     err_fn,
                     None,
@@ -283,14 +356,12 @@ fn start_cpal_capture(
                 cpal::SampleFormat::I16 => device.build_input_stream(
                     stream_config,
                     move |data: &[i16], _| {
-                        let mono: Vec<f32> = data
-                            .chunks(channels)
-                            .map(|fr| {
-                                fr.iter().map(|&s| s as f32 / 32768.0).sum::<f32>()
-                                    / channels as f32
-                            })
-                            .collect();
-                        handle_samples(mono);
+                        mono_buf.clear();
+                        let inv = 1.0 / (32768.0 * channels.max(1) as f32);
+                        for fr in data.chunks(channels.max(1)) {
+                            mono_buf.push(fr.iter().map(|&s| s as f32).sum::<f32>() * inv);
+                        }
+                        handle_samples(&mono_buf);
                     },
                     err_fn,
                     None,
@@ -298,16 +369,14 @@ fn start_cpal_capture(
                 cpal::SampleFormat::U16 => device.build_input_stream(
                     stream_config,
                     move |data: &[u16], _| {
-                        let mono: Vec<f32> = data
-                            .chunks(channels)
-                            .map(|fr| {
-                                fr.iter()
-                                    .map(|&s| (s as f32 - 32768.0) / 32768.0)
-                                    .sum::<f32>()
-                                    / channels as f32
-                            })
-                            .collect();
-                        handle_samples(mono);
+                        mono_buf.clear();
+                        let inv = 1.0 / (32768.0 * channels.max(1) as f32);
+                        for fr in data.chunks(channels.max(1)) {
+                            mono_buf.push(
+                                fr.iter().map(|&s| s as f32 - 32768.0).sum::<f32>() * inv,
+                            );
+                        }
+                        handle_samples(&mono_buf);
                     },
                     err_fn,
                     None,
@@ -435,4 +504,41 @@ fn start_macos_system_capture(
         },
         "Âm thanh máy (ScreenCaptureKit 16 kHz)".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Resampler16k;
+
+    #[test]
+    fn test_resampler_44k1_continuous_phase_no_drift() {
+        let mut r = Resampler16k::new(44_100);
+        let mut out = Vec::new();
+        // Feed 1 second of 44.1 kHz audio in small 441-sample callbacks (10ms each)
+        let chunk = vec![0.25f32; 441];
+        for _ in 0..100 {
+            r.process(&chunk, &mut out);
+        }
+        // Expected 16,000 samples ± 2 samples (no per-callback truncation drift!)
+        assert!(
+            (15_998..=16_002).contains(&out.len()),
+            "Expected ~16000 samples from 1s of 44.1kHz, got {}",
+            out.len()
+        );
+    }
+
+    #[test]
+    fn test_resampler_48k_to_16k_exact_rate() {
+        let mut r = Resampler16k::new(48_000);
+        let mut out = Vec::new();
+        let chunk = vec![0.5f32; 480];
+        for _ in 0..100 {
+            r.process(&chunk, &mut out);
+        }
+        assert!(
+            (15_998..=16_002).contains(&out.len()),
+            "Expected ~16000 samples from 1s of 48kHz, got {}",
+            out.len()
+        );
+    }
 }

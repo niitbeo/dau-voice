@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>AuraVoice — Màn Hình Chiếu</title>
+<title>DAU Voice — Màn Hình Chiếu Hội Nghị</title>
 <style>
   :root {
     --bg: #090c12;
@@ -20,9 +20,11 @@
     --ink-muted: #64748b;
     --mt-color: #f8fafc;
     --tent-color: rgba(203, 213, 225, 0.54);
-    --accent: #f97316;
-    --accent-soft: rgba(249, 115, 22, 0.16);
+    --accent: #818cf8;
+    --accent-solid: #6366f1;
+    --accent-soft: rgba(129, 140, 248, 0.16);
     --emerald: #34d399;
+    --amber: #f59e0b;
     --mt-size: 42px;
     --src-size: 20px;
   }
@@ -42,22 +44,39 @@
     --ink-muted: #64748b;
     --mt-color: #0f172a;
     --tent-color: rgba(71, 85, 105, 0.56);
-    --accent: #ea580c;
-    --accent-soft: rgba(234, 88, 12, 0.11);
+    --accent: #4f46e5;
+    --accent-solid: #4f46e5;
+    --accent-soft: rgba(79, 70, 229, 0.11);
     --emerald: #059669;
+    --amber: #d97706;
   }
 
   body.color-gold { --mt-color: #fde047; }
   body.light.color-gold { --mt-color: #b45309; }
   body.color-sky { --mt-color: #38bdf8; }
   body.light.color-sky { --mt-color: #0369a1; }
+  body.color-mint { --mt-color: #34d399; }
+  body.light.color-mint { --mt-color: #047857; }
 
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.24) transparent;
+  }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.24); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.42); }
+  body.present ::-webkit-scrollbar { width: 0; height: 0; }
+  body.present * { scrollbar-width: none; }
+
   html, body { width: 100%; height: 100%; overflow: hidden; }
   body {
     background: var(--bg);
     color: var(--ink);
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
     display: flex;
     flex-direction: column;
     transition: background .2s ease, color .2s ease;
@@ -65,6 +84,17 @@
     text-rendering: optimizeLegibility;
   }
   body.glass { background: transparent; }
+  body.chroma { background: #00b140 !important; }
+  body.chroma .footbar { display: none; }
+  body.chroma .stage-card,
+  body.chroma .ft-pane,
+  body.chroma .split-shell,
+  body.chroma .lt-bar,
+  body.chroma .qr-dock {
+    background: rgba(9, 12, 18, 0.92);
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  }
   body.glass #view-subtitle { justify-content: flex-end; }
   body.glass .stage-card {
     flex: 0 0 auto;
@@ -75,19 +105,29 @@
   body.glass .stage-card,
   body.glass .ft-pane,
   body.glass .split-shell,
+  body.glass .lt-bar,
   body.glass .qr-dock {
-    background: rgba(10, 13, 20, 0.78);
+    background: rgba(10, 13, 20, 0.8);
     backdrop-filter: blur(18px);
     box-shadow: none;
   }
   body.light.glass .stage-card,
   body.light.glass .ft-pane,
   body.light.glass .split-shell,
+  body.light.glass .lt-bar,
   body.light.glass .qr-dock {
-    background: rgba(255, 255, 255, 0.86);
+    background: rgba(255, 255, 255, 0.88);
   }
-  body.present .body-shell { padding: 24px 28px; }
-  @media (max-width: 1120px) { .brand-mini { display: none; } }
+  body.present .body-shell {
+    max-width: none;
+    padding: 14px 18px;
+  }
+  body.safe-tv .body-shell {
+    padding: 3.5vh 3.5vw !important;
+  }
+  body.safe-tv .qr-dock { right: 3.5vw; bottom: 3.5vh; }
+  body.safe-tv .qr-dock.pos-tr { top: 3.5vh; bottom: auto; }
+  @media (max-width: 1180px) { .brand-mini { display: none; } }
 
   /* ==================== CRISP TOP HEADER BAR ==================== */
   .topbar {
@@ -122,11 +162,19 @@
 
   .top-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
   .brand-mini {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 14px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em;
+    display: inline-flex; align-items: center; gap: 9px;
+    font-size: 14.5px; font-weight: 700; color: var(--ink); letter-spacing: -0.02em;
     white-space: nowrap;
   }
-  .brand-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .brand-badge {
+    width: 26px; height: 26px; border-radius: 7px;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  .ic { width: 15px; height: 15px; flex-shrink: 0; display: inline-block; vertical-align: -2px; }
+  .ic-sm { width: 13px; height: 13px; flex-shrink: 0; display: inline-block; vertical-align: -1.5px; }
 
   /* Apple-style Segmented Control for Layout Modes */
   .segmented {
@@ -140,7 +188,7 @@
   }
   .segmented button {
     height: 28px;
-    padding: 0 13px;
+    padding: 0 11px;
     border: none;
     border-radius: 7px;
     background: transparent;
@@ -149,6 +197,9 @@
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     transition: background .15s, color .15s, box-shadow .15s;
   }
   .segmented button:hover { color: var(--ink); }
@@ -238,6 +289,69 @@
   body.light .swatch.s-default { background: #0f172a; border-color: #0f172a; }
   .swatch.s-gold { background: #eab308; }
   .swatch.s-sky { background: #0284c7; }
+  .swatch.s-mint { background: #10b981; }
+
+  /* Conference Event Banner (optional, stays dignified in Fullscreen!) */
+  .event-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 22px;
+    background: linear-gradient(90deg, rgba(79, 70, 229, 0.16), rgba(16, 185, 129, 0.08));
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .event-banner.show { display: flex; }
+  body.chroma .event-banner { display: none; }
+  .event-banner-l {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .event-banner-title {
+    font-size: 16px;
+    font-weight: 750;
+    color: var(--ink);
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .event-banner-r {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--emerald);
+    flex-shrink: 0;
+  }
+
+  /* Pause / Freeze Banner Pill */
+  .pause-pill {
+    position: fixed;
+    top: 66px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 35;
+    display: none;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.18);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #fbbf24;
+    font-size: 12.5px;
+    font-weight: 700;
+    backdrop-filter: blur(12px);
+    cursor: pointer;
+  }
+  body.present .pause-pill { top: 16px; }
+  body.light .pause-pill { color: #b45309; background: rgba(254, 243, 199, 0.94); }
+  body.paused .pause-pill { display: inline-flex; }
 
   /* More options popover */
   .more-wrap { position: relative; }
@@ -245,18 +359,19 @@
     position: absolute;
     top: calc(100% + 8px);
     right: 0;
-    width: 210px;
+    width: 248px;
     background: var(--surface);
     border: 1px solid var(--border-strong);
-    border-radius: 12px;
+    border-radius: 13px;
     padding: 6px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.32);
     display: none;
     flex-direction: column;
     gap: 2px;
     z-index: 40;
   }
   .more-menu.open { display: flex; }
+  .more-sep { height: 1px; background: var(--border); margin: 4px 6px; }
   .more-menu button {
     width: 100%;
     text-align: left;
@@ -265,26 +380,27 @@
     border-radius: 8px;
     background: transparent;
     color: var(--ink);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
   }
   .more-menu button:hover { background: var(--surface-2); }
-  .more-check { color: var(--accent); font-weight: 700; }
+  .more-check { color: var(--accent); font-weight: 700; font-size: 12px; }
 
-  /* ==================== MAIN STAGE + INTEGRATED QR DOCK (ZERO OVERLAP!) ==================== */
+  /* ==================== FULL-WIDTH STAGE + COMPACT CORNER FLOATING QR ==================== */
   .body-shell {
     flex: 1;
     min-height: 0;
     width: 100%;
-    max-width: 1680px;
+    max-width: 1920px;
     margin: 0 auto;
-    padding: 18px 22px 12px;
+    padding: 16px 20px 10px;
     display: flex;
-    gap: 18px;
+    gap: 16px;
     align-items: stretch;
   }
   .primary-area {
@@ -295,44 +411,89 @@
     flex-direction: column;
   }
 
-  /* Integrated Right QR Side Dock — NEVER overlaps text or card borders! */
+  /* Compact Corner Floating QR Card — sits neatly on the right corner, NEVER steals a full 3rd column! */
   .qr-dock {
-    width: 224px;
-    flex-shrink: 0;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 18px;
-    box-shadow: var(--shadow);
-    padding: 20px 16px;
+    position: fixed;
+    right: 22px;
+    bottom: 44px;
+    z-index: 28;
+    width: 164px;
+    background: rgba(18, 23, 34, 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    box-shadow: 0 14px 38px rgba(0, 0, 0, 0.44);
+    padding: 11px 11px 10px;
     display: none;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     text-align: center;
-    gap: 12px;
+    gap: 7px;
+    transition: bottom .2s ease, top .2s ease, opacity .2s ease;
   }
+  body.light .qr-dock {
+    background: rgba(255, 255, 255, 0.95);
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  }
+  body.present .qr-dock { bottom: 20px; }
+  .qr-dock.pos-tr { top: 70px; right: 24px; bottom: auto; }
+  body.has-banner .qr-dock.pos-tr { top: 116px; }
+  body.present .qr-dock.pos-tr { top: 18px; right: 20px; }
+  body.present.has-banner .qr-dock.pos-tr { top: 66px; }
   .qr-dock.show { display: flex; }
-  .qr-dock-title { font-size: 13px; font-weight: 700; color: var(--ink); }
+  .qr-dock-top {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 2px;
+  }
+  .qr-dock-title { font-size: 11.5px; font-weight: 700; color: var(--ink); }
+  .qr-dock-close {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: var(--ink-muted);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+  }
+  .qr-dock-close:hover { background: var(--surface-2); color: var(--ink); }
   .qr-frame {
     display: block;
     text-decoration: none;
     background: #ffffff;
-    padding: 10px;
-    border-radius: 14px;
+    padding: 7px;
+    border-radius: 11px;
     border: 1px solid #e2e8f0;
     transition: transform .15s ease;
   }
-  .qr-frame:hover { transform: scale(1.02); }
-  .qr-frame img { width: 158px; height: 158px; display: block; }
-  .qr-dock-sub { font-size: 12px; color: var(--ink-2); line-height: 1.45; }
+  .qr-frame:hover { transform: scale(1.03); }
+  .qr-frame img { width: 122px; height: 122px; display: block; }
+  .qr-dock-sub { font-size: 11px; color: var(--ink-2); line-height: 1.35; }
   .qr-dock-count {
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 11px;
+    font-weight: 700;
     color: var(--emerald);
-    background: rgba(16, 185, 129, 0.12);
-    padding: 4px 11px;
+    background: rgba(16, 185, 129, 0.14);
+    padding: 2px 9px;
     border-radius: 999px;
   }
+  body.qr-on .split-scroll,
+  body.qr-on .ft-scroll { padding-bottom: 110px; }
+  body.qr-on.qr-tr .split-scroll,
+  body.qr-on.qr-tr .ft-scroll { padding-bottom: 40px; }
+  /* Reserve clean breathing space on the right when Top-Right QR is active so NO text is ever clipped */
+  body.qr-on.qr-tr .split-cell.right,
+  body.qr-on.qr-tr .split-head-cell.right { padding-right: 204px; }
+  body.qr-on.qr-tr .ft-pane.tgt .ft-scroll,
+  body.qr-on.qr-tr .ft-pane.tgt .ft-head { padding-right: 204px; }
+  body.qr-on.qr-tr .stage-card { padding-right: 208px; }
+  body.qr-on.qr-tr .stage-card.align-center { padding-left: 208px; padding-right: 208px; }
 
   /* Shared text styling */
   .seg-conf { color: inherit; opacity: 1; }
@@ -343,8 +504,8 @@
     animation: softDot 1.3s ease-in-out infinite;
   }
   @keyframes softDot { 0%,100% { opacity: 0.25; transform: scale(0.84); } 50% { opacity: 1; transform: scale(1.06); } }
-  .w-glide { display: inline; animation: wordGlide 200ms ease-out both; }
-  @keyframes wordGlide { from { opacity: 0.22; } to { opacity: 1; } }
+  .w-glide { display: inline; animation: wordGlide 320ms ease-out both; }
+  @keyframes wordGlide { from { opacity: 0.28; } to { opacity: 1; } }
   .w-upgraded { border-radius: 5px; animation: academicGlow 1.5s cubic-bezier(.22,1,.36,1) both; }
   @keyframes academicGlow {
     0%   { color: var(--emerald); background: rgba(16, 185, 129, 0.18); }
@@ -373,6 +534,9 @@
     gap: 20px;
     overflow: hidden;
   }
+  .stage-card.align-center { text-align: center; }
+  .stage-card.align-center .lines { align-items: center; }
+  .stage-card.align-center .cap-row { width: 100%; max-width: 1240px; }
   .stage-card.is-empty { justify-content: center; align-items: center; text-align: center; }
   .empty-state { max-width: 560px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
   .empty-badge {
@@ -441,7 +605,10 @@
     flex: 1; min-height: 0;
     overflow-y: auto;
     overflow-anchor: none;
-    padding: 24px 28px 40px;
+    scroll-behavior: smooth;
+    padding: 26px 28px 40px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0px, #000 24px, #000 100%);
+    mask-image: linear-gradient(to bottom, transparent 0px, #000 24px, #000 100%);
   }
   .ft-para {
     font-size: calc(var(--mt-size) * 0.72);
@@ -472,19 +639,129 @@
   }
   .split-heads {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
   .split-head-cell { padding: 13px 24px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
   .split-head-cell.right { border-left: 1px solid var(--border); color: var(--emerald); }
-  .split-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; padding: 6px 0 36px; }
-  .split-row { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--border); animation: calmEnter 240ms ease; }
+  .split-scroll {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none;
+    scroll-behavior: smooth;
+    padding: 22px 0 36px;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0px, #000 26px, #000 100%);
+    mask-image: linear-gradient(to bottom, transparent 0px, #000 26px, #000 100%);
+  }
+  .split-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    border-bottom: 1px solid var(--border);
+    animation: calmEnter 240ms ease;
+  }
   .split-row:last-child { border-bottom: none; }
+  .split-row:last-child:not(.live) { background: rgba(16, 185, 129, 0.055); }
   .split-row.live { background: var(--accent-soft); }
-  .split-cell { padding: 16px 24px; line-height: 1.48; word-wrap: break-word; }
-  .split-cell.left { font-size: calc(var(--mt-size) * 0.58); color: var(--ink-2); font-weight: 500; }
-  .split-cell.right { border-left: 1px solid var(--border); font-size: calc(var(--mt-size) * 0.76); color: var(--mt-color); font-weight: 700; }
+  .split-cell { padding: 16px 24px; line-height: 1.46; word-wrap: break-word; }
+  .split-cell.left { font-size: calc(var(--mt-size) * 0.56); color: var(--ink-2); font-weight: 500; }
+  .split-cell.right { border-left: 1px solid var(--border); font-size: calc(var(--mt-size) * 0.78); color: var(--mt-color); font-weight: 700; }
+
+  /* ==================== MODE 4: DẢI DƯỚI (BROADCAST LOWER-THIRD TV / OBS / LED) ==================== */
+  #view-lower {
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    padding-bottom: 8px;
+  }
+  .lt-bar {
+    width: 100%;
+    max-width: 1560px;
+    background: linear-gradient(180deg, rgba(16, 21, 33, 0.94), rgba(11, 15, 24, 0.98));
+    border: 1px solid var(--border-strong);
+    border-left: 4px solid var(--accent-solid);
+    border-radius: 18px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.44);
+    padding: 22px 34px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  body.light .lt-bar {
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 14px 40px rgba(15, 23, 42, 0.12);
+  }
+  .lt-bar.align-center { text-align: center; }
+  .lt-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-2);
+  }
+  .lt-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--emerald);
+  }
+  .lt-src {
+    font-size: calc(var(--mt-size) * 0.48);
+    color: var(--ink-2);
+    line-height: 1.42;
+    font-weight: 500;
+    white-space: pre-line;
+  }
+  body.mt-only .lt-src { display: none; }
+  .lt-mt {
+    font-size: calc(var(--mt-size) * 0.92);
+    font-weight: 800;
+    color: var(--mt-color);
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+    white-space: pre-line;
+  }
+  .lt-empty { font-size: 20px; color: var(--ink-muted); font-weight: 600; }
+
+  /* Event title mini modal */
+  .mini-modal-bd {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    background: rgba(6, 9, 16, 0.62);
+    backdrop-filter: blur(8px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+  }
+  .mini-modal-bd.open { display: flex; }
+  .mini-modal {
+    width: 100%;
+    max-width: 460px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    padding: 18px 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .mini-modal h3 { font-size: 15.5px; font-weight: 750; color: var(--ink); }
+  .mini-modal input {
+    width: 100%;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--ink);
+    font-size: 13.5px;
+    outline: none;
+  }
+  .mini-modal input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .mini-modal-foot { display: flex; justify-content: flex-end; gap: 8px; }
 
   /* ==================== QUIET BOTTOM STATUS STRIP ==================== */
   .footbar {
@@ -518,26 +795,48 @@
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
     display: none;
   }
-  .jump-btn.show { display: block; }
+  .jump-btn.show { display: inline-flex; align-items: center; gap: 6px; }
 </style>
 </head>
 <body>
 
 <header class="topbar">
   <div class="top-left">
-    <div class="brand-mini"><span class="brand-dot"></span> AuraVoice</div>
+    <div class="brand-mini" id="overlay-brand">
+      <span class="brand-badge">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+      </span>
+      <span id="overlay-brand-text">DAU Voice</span>
+    </div>
     <div class="segmented" role="tablist" aria-label="Bố cục màn hình chiếu">
-      <button id="m-subtitle" onclick="setLayout('subtitle')">Phụ đề</button>
-      <button id="m-fulltext" onclick="setLayout('fulltext')">Toàn văn</button>
-      <button id="m-split" onclick="setLayout('split')">2 cột</button>
+      <button id="m-subtitle" onclick="setLayout('subtitle')">
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2" ry="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg>
+        Phụ đề
+      </button>
+      <button id="m-fulltext" onclick="setLayout('fulltext')">
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12H3"/><path d="M17 18H3"/><path d="M21 6H3"/></svg>
+        Toàn văn
+      </button>
+      <button id="m-split" onclick="setLayout('split')">
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>
+        2 cột
+      </button>
+      <button id="m-lower" onclick="setLayout('lower')" title="Dải phụ đề dưới chân màn hình (TV / OBS / Slide)">
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M2 14h20"/></svg>
+        Dải dưới
+      </button>
     </div>
   </div>
 
   <div class="top-right">
     <div class="stepper" title="Cỡ chữ">
-      <button onclick="resize(-4)" aria-label="Giảm cỡ chữ">A−</button>
+      <button onclick="resize(-4)" aria-label="Giảm cỡ chữ">
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/></svg>
+      </button>
       <span id="fs-val">42</span>
-      <button onclick="resize(4)" aria-label="Tăng cỡ chữ">A+</button>
+      <button onclick="resize(4)" aria-label="Tăng cỡ chữ">
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+      </button>
     </div>
 
     <button id="btn-lines" class="ctrl-btn" onclick="cycleLines()" title="Số câu hiển thị">2 dòng</button>
@@ -545,33 +844,123 @@
 
     <div class="swatches" title="Màu chữ bản dịch">
       <button id="sw-0" class="swatch s-default" onclick="setColor(0)" aria-label="Màu chữ mặc định"></button>
-      <button id="sw-1" class="swatch s-gold" onclick="setColor(1)" aria-label="Chữ vàng"></button>
-      <button id="sw-2" class="swatch s-sky" onclick="setColor(2)" aria-label="Chữ xanh"></button>
+      <button id="sw-1" class="swatch s-gold" onclick="setColor(1)" aria-label="Chữ vàng LED"></button>
+      <button id="sw-2" class="swatch s-sky" onclick="setColor(2)" aria-label="Chữ xanh lam"></button>
+      <button id="sw-3" class="swatch s-mint" onclick="setColor(3)" aria-label="Chữ xanh ngọc"></button>
     </div>
 
-    <button id="btn-theme" class="ctrl-btn" onclick="toggleTheme()">Nền sáng</button>
-    <button id="btn-qr" class="ctrl-btn" onclick="toggleQr()">Mã QR</button>
+    <button id="btn-pause" class="ctrl-btn" onclick="togglePause()" title="Tạm dừng cập nhật màn hình chiếu (phím Space)">
+      <svg id="ov-ico-pause" class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>
+      <span id="ov-lbl-pause">Tạm dừng</span>
+    </button>
+
+    <button id="btn-theme" class="ctrl-btn" onclick="toggleTheme()">
+      <svg id="ov-ico-theme" class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      <span id="ov-lbl-theme">Nền sáng</span>
+    </button>
+    <button id="btn-qr" class="ctrl-btn" onclick="toggleQr()">
+      <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/></svg>
+      Mã QR
+    </button>
 
     <div class="more-wrap">
-      <button id="btn-more" class="ctrl-btn" onclick="toggleMoreMenu(event)">Tùy chọn ▾</button>
+      <button id="btn-more" class="ctrl-btn" onclick="toggleMoreMenu(event)">
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+        Tùy chọn
+        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
       <div id="more-menu" class="more-menu">
-        <button onclick="toggleSmoothMode()">
-          <span id="lbl-smooth">Chạy mượt từng cụm</span>
-          <span id="chk-smooth" class="more-check">✓</span>
+        <button onclick="cyclePaceMode()">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>
+            Nhịp nhả chữ
+          </span>
+          <span id="lbl-pace" class="more-check">20 CPS</span>
+        </button>
+        <button onclick="toggleAlignCenter()">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="3" y1="6" y2="6"/><line x1="17" x2="7" y1="12" y2="12"/><line x1="19" x2="5" y1="18" y2="18"/></svg>
+            Căn giữa phụ đề
+          </span>
+          <span id="chk-align" class="more-check"></span>
+        </button>
+        <button onclick="toggleQrCorner()">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
+            Vị trí mã QR
+          </span>
+          <span id="lbl-qr-pos" class="more-check">Trên phải</span>
+        </button>
+        <button onclick="openBannerModal()">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/></svg>
+            Tiêu đề hội nghị
+          </span>
+          <span id="chk-banner" class="more-check"></span>
+        </button>
+        <div class="more-sep"></div>
+        <button onclick="toggleSafeTv()">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+            Vùng an toàn TV
+          </span>
+          <span id="chk-safe" class="more-check"></span>
+        </button>
+        <button onclick="toggleChroma()">
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2" ry="2"/></svg>
+            Phông xanh OBS / vMix
+          </span>
+          <span id="chk-chroma" class="more-check"></span>
         </button>
         <button onclick="toggleGlass()">
-          <span>Nền trong suốt</span>
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+            Nền trong suốt
+          </span>
           <span id="chk-glass" class="more-check"></span>
         </button>
+        <button onclick="toggleSmoothMode()">
+          <span id="lbl-smooth" style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            Hiện câu đang nghe
+          </span>
+          <span id="chk-smooth" class="more-check"></span>
+        </button>
+        <div class="more-sep"></div>
         <button onclick="clearLocalDisplay()">
-          <span>Xóa màn hình</span>
+          <span style="display:inline-flex;align-items:center;gap:7px;">
+            <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+            Xóa màn hình
+          </span>
         </button>
       </div>
     </div>
 
-    <button id="btn-present" class="ctrl-btn" onclick="togglePresent()" title="Ẩn thanh điều khiển khi trình chiếu (ESC để hiện lại)">Trình chiếu</button>
+    <button id="btn-present" class="ctrl-btn" onclick="togglePresent()" title="Toàn màn hình TV / LED (Phím F hoặc ESC để thoát)">
+      <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+      <span id="ov-lbl-present">Toàn màn hình</span>
+    </button>
   </div>
 </header>
+
+<div id="event-banner" class="event-banner">
+  <div class="event-banner-l">
+    <span class="brand-badge" style="width:24px;height:24px;">
+      <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+    </span>
+    <span id="event-banner-title" class="event-banner-title"></span>
+  </div>
+  <div class="event-banner-r">
+    <span class="live-dot"></span>
+    <span id="event-banner-pair">DAU Voice Live</span>
+  </div>
+</div>
+
+<button id="pause-pill" class="pause-pill" onclick="togglePause()" title="Bấm hoặc nhấn Space để tiếp tục phát">
+  <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></svg>
+  <span>Đang tạm dừng màn hình · Nhấn Space để tiếp tục</span>
+</button>
 
 <div class="body-shell">
   <div class="primary-area">
@@ -631,20 +1020,51 @@
         </div>
       </div>
     </section>
+    <!-- MODE 4: DẢI DƯỚI (BROADCAST LOWER-THIRD TV / OBS / SLIDE) -->
+    <section id="view-lower" class="view">
+      <div id="lt-bar" class="lt-bar">
+        <div class="lt-top">
+          <span class="lt-tag"><span class="live-dot"></span> DAU Voice · Phụ đề trực tiếp</span>
+          <span id="lt-pair"></span>
+        </div>
+        <div id="lt-src" class="lt-src"></div>
+        <div id="lt-mt" class="lt-mt"><span class="lt-empty">Sẵn sàng hiển thị phụ đề dải dưới...</span></div>
+      </div>
+    </section>
   </div>
-
-  <!-- INTEGRATED QR SIDE DOCK (ZERO OVERLAP!) -->
-  <aside id="qr-dock" class="qr-dock">
-    <div class="qr-dock-title">Xem trên điện thoại</div>
-    <a class="qr-frame" href="/audience" target="_blank" title="Mở trang phụ đề khán giả">
-      <img src="/api/qr.svg" alt="Mã QR khán giả" />
-    </a>
-    <div class="qr-dock-sub">Quét mã QR để chọn ngôn ngữ phụ đề riêng</div>
-    <div id="qr-dock-count" class="qr-dock-count">0 đang tham gia</div>
-  </aside>
 </div>
 
-<button id="jump-btn" class="jump-btn" onclick="scrollAllToBottom()">↓ Về đoạn mới nhất</button>
+<!-- COMPACT FLOATING CORNER QR CARD (DOES NOT CONSUME A FULL 3RD COLUMN!) -->
+<aside id="qr-dock" class="qr-dock">
+  <div class="qr-dock-top">
+    <span class="qr-dock-title">Xem trên điện thoại</span>
+    <button class="qr-dock-close" onclick="toggleQr()" title="Ẩn mã QR" aria-label="Ẩn mã QR">
+      <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+    </button>
+  </div>
+  <a id="qr-dock-link" class="qr-frame" href="/audience" target="_blank" title="Mở trang phụ đề khán giả">
+    <img id="qr-dock-img" src="/api/qr.svg" alt="Mã QR khán giả" />
+  </a>
+  <div class="qr-dock-sub">Quét chọn ngôn ngữ riêng</div>
+  <div id="qr-dock-count" class="qr-dock-count">0 đang tham gia</div>
+</aside>
+
+<!-- MINI MODAL: CONFERENCE EVENT TITLE BANNER -->
+<div id="banner-modal" class="mini-modal-bd" onclick="if(event.target===this)closeBannerModal()">
+  <div class="mini-modal">
+    <h3>Tiêu đề hội nghị trên màn hình TV</h3>
+    <input id="inp-banner" placeholder="VD: Hội thảo Quốc tế Kiến trúc Bền vững — ĐH Kiến trúc Đà Nẵng" />
+    <div class="mini-modal-foot">
+      <button class="ctrl-btn" onclick="saveBannerText('')">Ẩn tiêu đề</button>
+      <button class="ctrl-btn active" onclick="saveBannerText(document.getElementById('inp-banner').value)">Lưu &amp; Hiển thị</button>
+    </div>
+  </div>
+</div>
+
+<button id="jump-btn" class="jump-btn" onclick="scrollAllToBottom()">
+  <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+  Về đoạn mới nhất
+</button>
 
 <footer class="footbar">
   <div class="foot-left">
@@ -662,19 +1082,49 @@ let fs = Number(localStorage.getItem('av_led_fs')) || 42;
 let maxLines = Number(localStorage.getItem('av_led_lines')) || 2;
 let mtOnly = localStorage.getItem('av_led_mtonly') === '1';
 let calmStaticMode = localStorage.getItem('av_led_static') === '1';
+let paceMode = localStorage.getItem('av_led_pace') || 'normal'; // 'slow' (16 CPS) | 'normal' (20 CPS) | 'fast' (instant)
 let colorIdx = Number(localStorage.getItem('av_led_color')) || 0;
 let isLight = localStorage.getItem('av_led_light') === '1';
 let showQr = localStorage.getItem('av_led_qr') === '1';
+let qrTopRight = localStorage.getItem('av_led_qr_pos_v2') !== 'br';
+let alignCenter = localStorage.getItem('av_led_align') === '1';
+let safeTv = localStorage.getItem('av_led_safe_tv') === '1';
+let isChroma = false;
 let isGlass = false;
+let isPaused = false;
 let isPresent = false;
 let presentArmed = false;
+let eventBannerText = localStorage.getItem('av_led_banner') || '';
 
 let langMap = {};
 let allEntries = [];
+let paceQueue = [];
+let paceBusy = false;
+let paceTimer = null;
 let liveState = { srcConf: '', srcTent: '', mtConf: '', mtTent: '', active: false };
-let activeGlideCancel = null;
+let activeGlideCancels = [];
 let userScrolledUp = false;
 let overlayProgScroll = false;
+
+function cancelAllGlides() {
+  while (activeGlideCancels.length) {
+    const fn = activeGlideCancels.pop();
+    try { fn(); } catch (_) {}
+  }
+}
+
+function paceConfig(backlog) {
+  if (paceMode === 'fast') return { stepMs: 28, chunkWords: 4, dwellMs: 120 };
+  const baseMs = paceMode === 'slow' ? 245 : 185;
+  const baseDwell = paceMode === 'slow' ? 1800 : 1250;
+  // Gentle calm catch-up matching Studio & Mobile (1 word at a time, never rushing ahead)
+  const factor = backlog >= 4 ? 0.72 : (backlog >= 2 ? 0.86 : 1.0);
+  return {
+    stepMs: Math.round(baseMs * factor),
+    chunkWords: 1,
+    dwellMs: Math.round(baseDwell * (backlog >= 4 ? 0.65 : (backlog >= 2 ? 0.82 : 1.0))),
+  };
+}
 
 function langLabel(code) {
   if (!code || code === 'auto') return 'Tự nhận diện';
@@ -689,16 +1139,31 @@ function applyPrefs() {
   document.body.classList.toggle('mt-only', mtOnly);
   document.body.classList.toggle('light', isLight);
   document.body.classList.toggle('glass', isGlass);
+  document.body.classList.toggle('chroma', isChroma);
+  document.body.classList.toggle('safe-tv', safeTv);
+  document.body.classList.toggle('paused', isPaused);
   document.body.classList.toggle('present', isPresent);
-  document.body.classList.remove('color-gold', 'color-sky');
+  document.body.classList.toggle('qr-on', showQr);
+  document.body.classList.toggle('qr-tr', qrTopRight);
+  document.body.classList.remove('color-gold', 'color-sky', 'color-mint');
   if (colorIdx === 1) document.body.classList.add('color-gold');
   if (colorIdx === 2) document.body.classList.add('color-sky');
+  if (colorIdx === 3) document.body.classList.add('color-mint');
 
-  [0, 1, 2].forEach(i => document.getElementById(`sw-${i}`).classList.toggle('active', colorIdx === i));
-  ['subtitle', 'fulltext', 'split'].forEach(m => {
-    document.getElementById(`view-${m}`).classList.toggle('active', layoutMode === m);
-    document.getElementById(`m-${m}`).classList.toggle('active', layoutMode === m);
+  [0, 1, 2, 3].forEach(i => {
+    const sw = document.getElementById(`sw-${i}`);
+    if (sw) sw.classList.toggle('active', colorIdx === i);
   });
+  ['subtitle', 'fulltext', 'split', 'lower'].forEach(m => {
+    const v = document.getElementById(`view-${m}`);
+    const b = document.getElementById(`m-${m}`);
+    if (v) v.classList.toggle('active', layoutMode === m);
+    if (b) b.classList.toggle('active', layoutMode === m);
+  });
+
+  document.getElementById('stage-card').classList.toggle('align-center', alignCenter);
+  const ltBar = document.getElementById('lt-bar');
+  if (ltBar) ltBar.classList.toggle('align-center', alignCenter);
 
   document.getElementById('ft-grid').classList.toggle('single', mtOnly);
   document.getElementById('ft-src-pane').style.display = mtOnly ? 'none' : 'flex';
@@ -711,15 +1176,61 @@ function applyPrefs() {
   biBtn.textContent = mtOnly ? 'Chỉ bản dịch' : 'Song ngữ';
   biBtn.classList.toggle('active', mtOnly);
 
-  document.getElementById('btn-theme').textContent = isLight ? 'Nền tối' : 'Nền sáng';
+  const pauseBtn = document.getElementById('btn-pause');
+  if (pauseBtn) pauseBtn.classList.toggle('active', isPaused);
+  const ovLblPause = document.getElementById('ov-lbl-pause');
+  if (ovLblPause) ovLblPause.textContent = isPaused ? 'Tiếp tục' : 'Tạm dừng';
+  const ovIcoPause = document.getElementById('ov-ico-pause');
+  if (ovIcoPause) {
+    ovIcoPause.innerHTML = isPaused
+      ? '<polygon points="6 3 20 12 6 21 6 3"/>'
+      : '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>';
+  }
+
+  const ovLblTheme = document.getElementById('ov-lbl-theme');
+  if (ovLblTheme) ovLblTheme.textContent = isLight ? 'Nền tối' : 'Nền sáng';
+  const ovIcoTheme = document.getElementById('ov-ico-theme');
+  if (ovIcoTheme) {
+    ovIcoTheme.innerHTML = isLight
+      ? '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'
+      : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>';
+  }
   document.getElementById('btn-qr').classList.toggle('active', showQr);
-  document.getElementById('qr-dock').classList.toggle('show', showQr);
+  const qrDock = document.getElementById('qr-dock');
+  qrDock.classList.toggle('show', showQr);
+  qrDock.classList.toggle('pos-tr', qrTopRight);
+
+  const bannerEl = document.getElementById('event-banner');
+  const bannerTitleEl = document.getElementById('event-banner-title');
+  const hasBanner = !!eventBannerText.trim();
+  document.body.classList.toggle('has-banner', hasBanner);
+  if (bannerEl && bannerTitleEl) {
+    bannerTitleEl.textContent = eventBannerText;
+    bannerEl.classList.toggle('show', hasBanner);
+  }
+
   const presBtn = document.getElementById('btn-present');
   presBtn.classList.toggle('active', isPresent);
-  presBtn.textContent = isPresent ? 'Thoát chiếu' : 'Trình chiếu';
+  const ovLblPres = document.getElementById('ov-lbl-present');
+  if (ovLblPres) ovLblPres.textContent = isPresent ? 'Thoát full' : 'Toàn màn hình';
 
-  document.getElementById('chk-smooth').textContent = calmStaticMode ? '' : '✓';
-  document.getElementById('chk-glass').textContent = isGlass ? '✓' : '';
+  const checkSvg = '<svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+  document.getElementById('chk-smooth').innerHTML = calmStaticMode ? '' : checkSvg;
+  document.getElementById('chk-glass').innerHTML = isGlass ? checkSvg : '';
+  const chkChroma = document.getElementById('chk-chroma');
+  if (chkChroma) chkChroma.innerHTML = isChroma ? checkSvg : '';
+  const chkSafe = document.getElementById('chk-safe');
+  if (chkSafe) chkSafe.innerHTML = safeTv ? checkSvg : '';
+  const chkAlign = document.getElementById('chk-align');
+  if (chkAlign) chkAlign.innerHTML = alignCenter ? checkSvg : '';
+  const chkBanner = document.getElementById('chk-banner');
+  if (chkBanner) chkBanner.innerHTML = eventBannerText.trim() ? checkSvg : '';
+  const lblQrPos = document.getElementById('lbl-qr-pos');
+  if (lblQrPos) lblQrPos.textContent = qrTopRight ? 'Trên phải' : 'Dưới phải';
+
+  const paceLabels = { slow: '16 CPS', normal: '20 CPS', fast: 'Tức thì' };
+  const lp = document.getElementById('lbl-pace');
+  if (lp) lp.textContent = paceLabels[paceMode] || '20 CPS';
 
   if (calmStaticMode) clearLiveVisuals();
   renderAllViews(false);
@@ -746,8 +1257,37 @@ function toggleBilingual() { mtOnly = !mtOnly; localStorage.setItem('av_led_mton
 function setColor(i) { colorIdx = i; localStorage.setItem('av_led_color', String(i)); applyPrefs(); }
 function toggleTheme() { isLight = !isLight; localStorage.setItem('av_led_light', isLight ? '1' : '0'); applyPrefs(); }
 function toggleQr() { showQr = !showQr; localStorage.setItem('av_led_qr', showQr ? '1' : '0'); applyPrefs(); }
+function toggleQrCorner() { qrTopRight = !qrTopRight; localStorage.setItem('av_led_qr_pos_v2', qrTopRight ? 'tr' : 'br'); closeMoreMenu(); applyPrefs(); }
+function toggleAlignCenter() { alignCenter = !alignCenter; localStorage.setItem('av_led_align', alignCenter ? '1' : '0'); closeMoreMenu(); applyPrefs(); }
+function toggleSafeTv() { safeTv = !safeTv; localStorage.setItem('av_led_safe_tv', safeTv ? '1' : '0'); closeMoreMenu(); applyPrefs(); }
+function toggleChroma() { isChroma = !isChroma; if (isChroma) isGlass = false; closeMoreMenu(); applyPrefs(); }
+function toggleGlass() { isGlass = !isGlass; if (isGlass) isChroma = false; closeMoreMenu(); applyPrefs(); }
 function toggleSmoothMode() { calmStaticMode = !calmStaticMode; localStorage.setItem('av_led_static', calmStaticMode ? '1' : '0'); closeMoreMenu(); applyPrefs(); }
-function toggleGlass() { isGlass = !isGlass; closeMoreMenu(); applyPrefs(); }
+function togglePause() {
+  isPaused = !isPaused;
+  applyPrefs();
+  if (!isPaused && paceQueue.length && !paceBusy) drainPaceQueue();
+}
+function openBannerModal() {
+  closeMoreMenu();
+  const inp = document.getElementById('inp-banner');
+  if (inp) inp.value = eventBannerText;
+  document.getElementById('banner-modal').classList.add('open');
+  if (inp) setTimeout(() => inp.focus(), 40);
+}
+function closeBannerModal() { document.getElementById('banner-modal').classList.remove('open'); }
+function saveBannerText(val) {
+  eventBannerText = String(val || '').trim();
+  localStorage.setItem('av_led_banner', eventBannerText);
+  closeBannerModal();
+  applyPrefs();
+}
+function cyclePaceMode() {
+  paceMode = paceMode === 'normal' ? 'slow' : (paceMode === 'slow' ? 'fast' : 'normal');
+  localStorage.setItem('av_led_pace', paceMode);
+  closeMoreMenu();
+  applyPrefs();
+}
 function togglePresent() {
   isPresent = !isPresent;
   presentArmed = false;
@@ -755,7 +1295,31 @@ function togglePresent() {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   document.body.classList.remove('hover-top');
   applyPrefs();
+  try {
+    if (isPresent) {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+      if (req && !document.fullscreenElement && !document.webkitFullscreenElement) {
+        Promise.resolve(req.call(el)).catch(() => {});
+      }
+    } else {
+      const ex = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (ex && (document.fullscreenElement || document.webkitFullscreenElement)) {
+        Promise.resolve(ex.call(document)).catch(() => {});
+      }
+    }
+  } catch (_) {}
 }
+function syncFromFullscreenEvent() {
+  const inFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  if (!inFs && isPresent) {
+    isPresent = false;
+    document.body.classList.remove('hover-top');
+    applyPrefs();
+  }
+}
+document.addEventListener('fullscreenchange', syncFromFullscreenEvent);
+document.addEventListener('webkitfullscreenchange', syncFromFullscreenEvent);
 
 function toggleMoreMenu(ev) {
   ev.stopPropagation();
@@ -764,9 +1328,21 @@ function toggleMoreMenu(ev) {
 function closeMoreMenu() { document.getElementById('more-menu').classList.remove('open'); }
 document.addEventListener('click', closeMoreMenu);
 window.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) || '';
+  const inInput = tag === 'INPUT' || tag === 'TEXTAREA';
   if (e.key === 'Escape') {
     closeMoreMenu();
+    closeBannerModal();
     if (isPresent) { isPresent = false; applyPrefs(); }
+    return;
+  }
+  if (inInput) return;
+  if (e.key === 'f' || e.key === 'F') {
+    e.preventDefault();
+    togglePresent();
+  } else if (e.code === 'Space') {
+    e.preventDefault();
+    togglePause();
   }
 });
 window.addEventListener('mousemove', (e) => {
@@ -780,6 +1356,10 @@ window.addEventListener('mousemove', (e) => {
 
 function clearLocalDisplay() {
   closeMoreMenu();
+  paceQueue = [];
+  paceBusy = false;
+  if (paceTimer) { clearTimeout(paceTimer); paceTimer = null; }
+  cancelAllGlides();
   allEntries = [];
   clearLiveVisuals();
   document.getElementById('split-scroll').innerHTML = '';
@@ -1015,7 +1595,7 @@ function buildParagraphs(list) {
   return paras;
 }
 
-function renderSubtitleView(animateLatest) {
+function renderSubtitleView(animateLatest, onGlideDone) {
   const card = document.getElementById('stage-card');
   const container = document.getElementById('lines');
   if (!allEntries.length && !liveState.active) {
@@ -1026,6 +1606,7 @@ function renderSubtitleView(animateLatest) {
         <div class="empty-title">Sẵn sàng trình chiếu phụ đề</div>
         <div class="empty-desc">Bản dịch trực tiếp sẽ hiển thị rõ nét tại đây ngay khi diễn giả bắt đầu nói.</div>
       </div>`;
+    if (onGlideDone) onGlideDone();
     return;
   }
   card.classList.remove('is-empty');
@@ -1036,6 +1617,7 @@ function renderSubtitleView(animateLatest) {
   Array.from(container.querySelectorAll('.cap-row')).forEach(el => {
     if (!visibleIds.has(el.dataset.id)) el.remove();
   });
+  let animated = false;
   visible.forEach((entry, idx) => {
     const isCurrent = idx === visible.length - 1;
     let row = container.querySelector(`.cap-row[data-id="${entry.id}"]`);
@@ -1054,17 +1636,22 @@ function renderSubtitleView(animateLatest) {
       const mtEl = row.querySelector('.row-mt');
       srcEl.textContent = formatBalancedSubtitle(srcEl, rawSrc);
       const balancedMt = formatBalancedSubtitle(mtEl, rawMt);
-      if (animateLatest && isCurrent && !calmStaticMode) glideTextInto(mtEl, balancedMt);
-      else mtEl.textContent = balancedMt;
+      if (animateLatest && isCurrent && !calmStaticMode) {
+        animated = true;
+        glideTextInto(mtEl, balancedMt, onGlideDone);
+      } else {
+        mtEl.textContent = balancedMt;
+      }
     }
     row.classList.toggle('current', isCurrent);
     row.classList.toggle('older', !isCurrent);
   });
+  if (!animated && onGlideDone) onGlideDone();
 }
 
 function rebalanceSubtitleRows() {
   if (layoutMode !== 'subtitle') return;
-  if (activeGlideCancel) { activeGlideCancel(); activeGlideCancel = null; }
+  cancelAllGlides();
   document.querySelectorAll('#lines .cap-row').forEach(row => {
     const srcEl = row.querySelector('.row-src');
     const mtEl = row.querySelector('.row-mt');
@@ -1075,20 +1662,38 @@ function rebalanceSubtitleRows() {
   });
 }
 
-function glideTextInto(el, fullText) {
-  if (activeGlideCancel) { activeGlideCancel(); activeGlideCancel = null; }
+function glideTextInto(el, fullText, onDone) {
   const textStr = String(fullText || '');
+  const hasCjk = /[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/.test(textStr);
+  const cfg = paceConfig(paceQueue.length);
   const tokens = [];
-  textStr.split('\n').forEach((line, lineIdx) => {
-    const lineWords = line.split(/\s+/).filter(Boolean);
-    lineWords.forEach((w, wordIdx) => {
-      tokens.push({ text: w, brBefore: lineIdx > 0 && wordIdx === 0, spaceBefore: wordIdx > 0 });
+  if (hasCjk && !textStr.includes(' ')) {
+    const chars = Array.from(textStr);
+    for (let i = 0; i < chars.length; i += 4) {
+      tokens.push({ text: chars.slice(i, i + 4).join(''), brBefore: false, spaceBefore: false });
+    }
+  } else {
+    textStr.split('\n').forEach((line, lineIdx) => {
+      const lineWords = line.split(/\s+/).filter(Boolean);
+      lineWords.forEach((w, wordIdx) => {
+        tokens.push({ text: w, brBefore: lineIdx > 0 && wordIdx === 0, spaceBefore: wordIdx > 0 });
+      });
     });
-  });
-  if (tokens.length <= 5) { el.textContent = textStr; return; }
-  let cancelled = false, shown = 0;
-  const stepSize = Math.max(2, Math.ceil(tokens.length / 7));
+  }
+  if (tokens.length <= 3 || paceMode === 'fast') {
+    el.textContent = textStr;
+    if (onDone) onDone();
+    return;
+  }
+  let cancelled = false, shown = 0, stepTimer = null;
+  const stepSize = hasCjk ? 1 : cfg.chunkWords;
   el.textContent = '';
+  const cancelFn = () => {
+    cancelled = true;
+    if (stepTimer) clearTimeout(stepTimer);
+    el.textContent = textStr;
+  };
+  activeGlideCancels.push(cancelFn);
   function tick() {
     if (cancelled) return;
     const nextEnd = Math.min(tokens.length, shown + stepSize);
@@ -1098,19 +1703,109 @@ function glideTextInto(el, fullText) {
     span.textContent = chunk;
     el.appendChild(span);
     shown = nextEnd;
-    if (shown < tokens.length) setTimeout(() => requestAnimationFrame(tick), 34);
-    else activeGlideCancel = null;
+    if (!userScrolledUp && layoutMode !== 'subtitle') {
+      pinElBottom(document.getElementById('split-scroll'));
+      pinElBottom(document.getElementById('ft-tgt-scroll'));
+    }
+    if (shown < tokens.length) {
+      stepTimer = setTimeout(() => requestAnimationFrame(tick), cfg.stepMs);
+    } else {
+      const idx = activeGlideCancels.indexOf(cancelFn);
+      if (idx >= 0) activeGlideCancels.splice(idx, 1);
+      if (onDone) onDone();
+    }
   }
-  activeGlideCancel = () => { cancelled = true; el.textContent = textStr; };
   requestAnimationFrame(tick);
 }
 
-function renderFullTextView(upgradedId, prevMtForDiff) {
+function enqueueFinalEntry(entry) {
+  const existingIdx = allEntries.findIndex(x => x.id === entry.id);
+  if (existingIdx >= 0) {
+    allEntries[existingIdx] = entry;
+    if (!isPaused) renderAllViews(false);
+    return;
+  }
+  if (isPaused) {
+    paceQueue.push(entry);
+    if (paceQueue.length > 30) paceQueue.shift();
+    return;
+  }
+  if (paceMode === 'fast') {
+    commitEntryToScreen(entry, false);
+    return;
+  }
+  paceQueue.push(entry);
+  if (!paceBusy) drainPaceQueue();
+}
+
+function drainPaceQueue() {
+  if (isPaused || !paceQueue.length) {
+    paceBusy = false;
+    return;
+  }
+  paceBusy = true;
+  const next = paceQueue.shift();
+  const cfg = paceConfig(paceQueue.length);
+  commitEntryToScreen(next, true, () => {
+    paceTimer = setTimeout(() => {
+      paceTimer = null;
+      drainPaceQueue();
+    }, cfg.dwellMs);
+  });
+}
+
+function renderLowerThirdView(animateLatest, onGlideDone) {
+  const srcEl = document.getElementById('lt-src');
+  const mtEl = document.getElementById('lt-mt');
+  if (!srcEl || !mtEl) { if (onGlideDone) onGlideDone(); return; }
+  if (!allEntries.length) {
+    srcEl.textContent = '';
+    mtEl.innerHTML = '<span class="lt-empty">Sẵn sàng hiển thị phụ đề dải dưới...</span>';
+    if (onGlideDone) onGlideDone();
+    return;
+  }
+  const latest = allEntries[allEntries.length - 1];
+  const rawSrc = latest.refined_source || latest.source_text || '';
+  const rawMt = latest.translation || '';
+  srcEl.textContent = formatBalancedSubtitle(srcEl, rawSrc);
+  const balancedMt = formatBalancedSubtitle(mtEl, rawMt);
+  if (animateLatest && !calmStaticMode) {
+    glideTextInto(mtEl, balancedMt, onGlideDone);
+  } else {
+    mtEl.textContent = balancedMt;
+    if (onGlideDone) onGlideDone();
+  }
+}
+
+function commitEntryToScreen(entry, animate, onGlideDone) {
+  clearLiveVisuals();
+  cancelAllGlides();
+  const idx = allEntries.findIndex(x => x.id === entry.id);
+  if (idx >= 0) allEntries[idx] = entry;
+  else allEntries.push(entry);
+  if (allEntries.length > 60) allEntries.shift();
+
+  let doneCalled = false;
+  const finishOnce = () => {
+    if (doneCalled) return;
+    doneCalled = true;
+    if (onGlideDone) onGlideDone();
+  };
+  renderSubtitleView(animate && layoutMode === 'subtitle', layoutMode === 'subtitle' ? finishOnce : null);
+  renderFullTextView(null, null, animate && layoutMode === 'fulltext' ? entry.id : null, layoutMode === 'fulltext' ? finishOnce : null);
+  renderSplitView(null, null, animate && layoutMode === 'split' ? entry.id : null, layoutMode === 'split' ? finishOnce : null);
+  renderLowerThirdView(animate && layoutMode === 'lower', layoutMode === 'lower' ? finishOnce : null);
+  if (!animate) finishOnce();
+  document.getElementById('meta').textContent = '';
+}
+
+function renderFullTextView(upgradedId, prevMtForDiff, animateEntryId, onGlideDone) {
   const srcBox = document.getElementById('ft-src-scroll');
   const tgtBox = document.getElementById('ft-tgt-scroll');
   if (!allEntries.length && !liveState.active) {
     srcBox.innerHTML = '<div class="ft-empty">Đoạn văn gốc sẽ trôi liền mạch tại đây...</div>';
     tgtBox.innerHTML = '<div class="ft-empty">Bản dịch toàn văn sẽ trôi liền mạch tại đây...</div>';
+    if (onGlideDone) onGlideDone();
     return;
   }
   const paras = buildParagraphs(allEntries);
@@ -1120,9 +1815,14 @@ function renderFullTextView(upgradedId, prevMtForDiff) {
     return `<div class="ft-para">${body}${isLast ? ' <span id="ft-live-src"></span>' : ''}</div>`;
   }).join('') + (!paras.length ? '<div class="ft-para"><span id="ft-live-src"></span></div>' : '');
 
+  let glideText = null;
   const tgtHtml = paras.map((p, pi) => {
     const isLast = pi === paras.length - 1;
     const body = p.items.map(e => {
+      if (animateEntryId && e.id === animateEntryId) {
+        glideText = e.translation || '';
+        return `<span data-ft-tgt="${e.id}"></span>`;
+      }
       const inner = (upgradedId && e.id === upgradedId && prevMtForDiff)
         ? buildWordDiffHtml(prevMtForDiff, e.translation)
         : esc(e.translation);
@@ -1138,9 +1838,17 @@ function renderFullTextView(upgradedId, prevMtForDiff) {
     pinElBottom(srcBox);
     pinElBottom(tgtBox);
   }
+  if (animateEntryId && glideText !== null) {
+    const span = tgtBox.querySelector(`span[data-ft-tgt="${animateEntryId}"]`);
+    if (span) {
+      glideTextInto(span, glideText, onGlideDone);
+      return;
+    }
+  }
+  if (onGlideDone) onGlideDone();
 }
 
-function renderSplitView(upgradedId, prevMtForDiff) {
+function renderSplitView(upgradedId, prevMtForDiff, animateEntryId, onGlideDone) {
   const box = document.getElementById('split-scroll');
   if (!allEntries.length && !liveState.active) {
     box.innerHTML = `
@@ -1148,6 +1856,7 @@ function renderSplitView(upgradedId, prevMtForDiff) {
         <div class="split-cell left" style="opacity:.6">Đang chờ lời nói của diễn giả...</div>
         <div class="split-cell right" style="opacity:.6">Bản dịch song song sẽ hiển thị đồng bộ tại đây...</div>
       </div>`;
+    if (onGlideDone) onGlideDone();
     return;
   }
   const empty = box.querySelector('[data-empty]');
@@ -1160,6 +1869,7 @@ function renderSplitView(upgradedId, prevMtForDiff) {
     if (!validIds.has(el.dataset.id)) el.remove();
   });
 
+  let animated = false;
   for (const e of allEntries) {
     let row = box.querySelector(`.split-row[data-id="${e.id}"]`);
     if (!row) {
@@ -1168,8 +1878,14 @@ function renderSplitView(upgradedId, prevMtForDiff) {
       row.dataset.id = String(e.id);
       row.innerHTML = `<div class="split-cell left"></div><div class="split-cell right"></div>`;
       row.querySelector('.left').textContent = e.refined_source || e.source_text || '';
-      row.querySelector('.right').textContent = e.translation || '';
+      const rightCell = row.querySelector('.right');
       box.appendChild(row);
+      if (animateEntryId && e.id === animateEntryId) {
+        animated = true;
+        glideTextInto(rightCell, e.translation || '', onGlideDone);
+      } else {
+        rightCell.textContent = e.translation || '';
+      }
     } else if (upgradedId && e.id === upgradedId) {
       row.querySelector('.left').textContent = e.refined_source || e.source_text || '';
       row.querySelector('.right').innerHTML = prevMtForDiff
@@ -1179,6 +1895,7 @@ function renderSplitView(upgradedId, prevMtForDiff) {
   }
   paintLiveIntoSplit();
   if (!userScrolledUp) pinElBottom(box);
+  if (!animated && onGlideDone) onGlideDone();
 }
 
 function paintLiveIntoFullText() {
@@ -1245,6 +1962,7 @@ function renderAllViews(animateLatest, upgradedId, prevMtForDiff) {
   renderSubtitleView(animateLatest);
   renderFullTextView(upgradedId, prevMtForDiff);
   renderSplitView(upgradedId, prevMtForDiff);
+  renderLowerThirdView(false);
 }
 
 function updateLangHeaders(settings) {
@@ -1256,14 +1974,36 @@ function updateLangHeaders(settings) {
   document.getElementById('sp-src-lang').textContent = `(${s})`;
   document.getElementById('sp-tgt-lang').textContent = `(${t})`;
   document.getElementById('pair-label').textContent = `· ${s} → ${t}`;
+  const ltPair = document.getElementById('lt-pair');
+  if (ltPair) ltPair.textContent = `${s} → ${t}`;
+  const ebPair = document.getElementById('event-banner-pair');
+  if (ebPair) ebPair.textContent = `${s} → ${t}`;
 }
 
+const ROOM_ID = new URLSearchParams(location.search).get('room') || 'default';
+const ROOM_QS = ROOM_ID === 'default' ? '' : `?room=${encodeURIComponent(ROOM_ID)}`;
+let overlayRoomClosed = false;
+
 async function hydrateInitial() {
+  const qrImg = document.getElementById('qr-dock-img');
+  if (qrImg) qrImg.src = `/api/qr.svg${ROOM_QS}`;
+  const qrLink = document.getElementById('qr-dock-link');
+  if (qrLink) qrLink.href = `/audience${ROOM_QS}`;
   try {
     const [h, langs] = await Promise.all([
-      fetch('/api/health').then(r => r.json()),
+      fetch(`/api/health${ROOM_QS}`).then(r => r.json()),
       fetch('/api/languages').then(r => r.json()),
     ]);
+    if (h.room_not_found) {
+      overlayRoomClosed = true;
+      document.getElementById('conn-label').textContent = 'Phòng hội nghị không tồn tại hoặc đã đóng';
+      return;
+    }
+    if (h.room_name && !h.is_default_room) {
+      const bt = document.getElementById('overlay-brand-text');
+      if (bt) bt.textContent = `DAU Voice · ${h.room_name}`;
+      document.title = `${h.room_name} — Màn hình chiếu DAU Voice`;
+    }
     for (const l of (langs.languages || [])) langMap[l.code] = l.label_vi;
     updateLangHeaders(h.settings);
     document.getElementById('qr-dock-count').textContent = `${h.audience_total || 0} đang tham gia`;
@@ -1274,11 +2014,17 @@ async function hydrateInitial() {
 }
 
 function connect() {
+  if (overlayRoomClosed) return;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws/studio`);
+  const ws = new WebSocket(`${proto}://${location.host}/ws/studio${ROOM_QS}`);
   ws.onopen = () => { document.getElementById('conn-label').textContent = 'Đang phát trực tiếp'; };
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
+    if (m.type === 'room_closed') {
+      overlayRoomClosed = true;
+      document.getElementById('conn-label').textContent = m.message || 'Phiên dịch phòng này đã kết thúc';
+      return;
+    }
     if (m.type === 'audience_stats') {
       document.getElementById('qr-dock-count').textContent = `${m.total || 0} đang tham gia`;
       return;
@@ -1292,6 +2038,10 @@ function connect() {
       return;
     }
     if (m.type === 'cleared') {
+      paceQueue = [];
+      paceBusy = false;
+      if (paceTimer) { clearTimeout(paceTimer); paceTimer = null; }
+      cancelAllGlides();
       allEntries = [];
       clearLiveVisuals();
       document.getElementById('split-scroll').innerHTML = '';
@@ -1299,7 +2049,7 @@ function connect() {
       return;
     }
     if (m.type === 'asr_partial') {
-      if (calmStaticMode) return;
+      if (calmStaticMode || isPaused) return;
       liveState.active = true;
       liveState.srcConf = m.confirmed || '';
       liveState.srcTent = m.tentative !== undefined ? m.tentative : (liveState.srcConf ? '' : (m.text || ''));
@@ -1307,7 +2057,9 @@ function connect() {
       return;
     }
     if (m.type === 'mt_stream') {
-      if (calmStaticMode) return;
+      // In Calm Reading Pace modes (20 CPS / 16 CPS), suppress raw 35 tok/s token blasts so eyes never
+      // suffer double-flicker before the paced teleprompter clause glides cleanly into place.
+      if (calmStaticMode || paceMode !== 'fast') return;
       liveState.active = true;
       if (m.source_text && !liveState.srcConf && !liveState.srcTent) liveState.srcConf = m.source_text;
       liveState.mtConf = m.confirmed || '';
@@ -1316,22 +2068,22 @@ function connect() {
       return;
     }
     if (m.type === 'final') {
-      clearLiveVisuals();
-      const idx = allEntries.findIndex(x => x.id === m.entry.id);
-      if (idx >= 0) allEntries[idx] = m.entry;
-      else allEntries.push(m.entry);
-      if (allEntries.length > 60) allEntries.shift();
-      renderAllViews(true);
-      document.getElementById('meta').textContent = '';
+      enqueueFinalEntry(m.entry);
       return;
     }
     if (m.type === 'refined' && m.update_led && m.entry.refine_changed) {
+      // Also update queued item if not yet displayed
+      const qIdx = paceQueue.findIndex(x => x.id === m.entry.id);
+      if (qIdx >= 0) {
+        paceQueue[qIdx] = m.entry;
+        return;
+      }
       const idx = allEntries.findIndex(x => x.id === m.entry.id);
       const prevMt = idx >= 0 ? (allEntries[idx].translation || '') : '';
       if (idx >= 0) allEntries[idx] = m.entry;
       const subRow = document.querySelector(`.cap-row[data-id="${m.entry.id}"]`);
       if (subRow) {
-        if (activeGlideCancel) { activeGlideCancel(); activeGlideCancel = null; }
+        cancelAllGlides();
         subRow.style.minHeight = subRow.offsetHeight + 'px';
         const srcEl = subRow.querySelector('.row-src');
         const mtEl = subRow.querySelector('.row-mt');
@@ -1347,7 +2099,8 @@ function connect() {
       }
       renderFullTextView(m.entry.id, prevMt);
       renderSplitView(m.entry.id, prevMt);
-      document.getElementById('meta').innerHTML = '<span class="refined-pill">✦ Đã chuẩn hóa thuật ngữ</span>';
+      renderLowerThirdView(false);
+      document.getElementById('meta').innerHTML = '<span class="refined-pill" style="display:inline-flex;align-items:center;gap:5px;"><svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>Đã chuẩn hóa thuật ngữ</span>';
     }
   };
   ws.onclose = () => {

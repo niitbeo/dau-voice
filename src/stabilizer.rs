@@ -311,6 +311,11 @@ fn last_clean_boundary(s: &str) -> usize {
 pub struct ClauseCommitter {
     committed_words: usize,
     last_tail: Vec<String>,
+    min_words: usize,
+    trigger_words: usize,
+    min_cut: usize,
+    max_cut: usize,
+    fallback_cut: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,7 +332,7 @@ pub struct ClauseStep {
 
 /// Strong standalone 1-word clause starters (NEVER prepositions like "cho", "của", "về"!)
 const STRONG_1WORD_CONNECTORS: &[&str] = &[
-    "nhưng", "vậy", "nếu", "khi", "mà", "còn",
+    "nhưng", "vậy", "nếu", "khi", "mà", "còn", "rồi", "nên", "hoặc",
     "but", "however", "therefore", "because", "although", "while", "meanwhile",
     "otherwise", "instead", "unless", "whereas", "since",
 ];
@@ -348,13 +353,156 @@ const STRONG_2WORD_CONNECTORS: &[(&str, &str)] = &[
     ("sau", "đó"),
     ("tiếp", "theo"),
     ("tóm", "lại"),
+    ("xong", "rồi"),
+    ("thế", "là"),
+    ("vậy", "là"),
+    ("kế", "tới"),
+    ("từ", "đó"),
+    ("hoặc", "là"),
+    ("thậm", "chí"),
+    ("ví", "dụ"),
+    ("cuối", "cùng"),
+    ("nếu", "như"),
+    ("tức", "là"),
 ];
+
+/// Trailing function/classifier/preposition words that MUST NEVER end a mid-utterance cut
+/// (prevents broken translations like `"...ảnh hưởng đến cái | hiệu quả..."` or `"...không có sự | cộng tác"`).
+const DANGLING_TAIL_1WORD: &[&str] = &[
+    // Vietnamese classifiers, determiners, nominalizers
+    "cái", "sự", "những", "các", "một", "việc", "cuộc", "tính", "loại", "bộ",
+    "chỗ", "nơi", "phần", "điều", "thứ", "chiếc", "bức", "tấm", "bản", "nhóm",
+    // Vietnamese prepositions, conjunctions, auxiliaries, negators, adverbs
+    "của", "đến", "tới", "về", "trong", "trên", "cho", "với", "bằng", "từ",
+    "tại", "theo", "qua", "sang", "vào", "là", "mà", "rằng", "thì", "để",
+    "nếu", "khi", "vì", "do", "bởi", "nhưng", "hoặc", "hay", "và", "vẫn",
+    "đang", "sẽ", "đã", "cũng", "rất", "khá", "hơi", "không", "chưa", "chẳng",
+    "đừng", "có", "bị", "được", "phải", "nên", "cần", "muốn", "như", "nhằm",
+    "giúp", "tạo", "gây", "gọi", "tức", "những", "tất", "mọi", "từng",
+    // English determiners, prepositions, conjunctions, auxiliaries
+    "the", "a", "an", "of", "to", "in", "on", "at", "for", "with", "by", "from",
+    "about", "into", "through", "and", "or", "but", "that", "which", "who",
+    "whose", "where", "when", "while", "if", "because", "although", "since",
+    "very", "really", "so", "is", "are", "was", "were", "be", "been", "have",
+    "has", "had", "will", "would", "can", "could", "should", "may", "might",
+    "must", "this", "these", "those", "their", "our", "your", "my", "his",
+    "her", "its", "no", "not",
+];
+
+const DANGLING_TAIL_2WORD: &[(&str, &str)] = &[
+    ("những", "câu"),
+    ("các", "câu"),
+    ("cái", "câu"),
+    ("không", "có"),
+    ("rất", "là"),
+    ("tất", "cả"),
+    ("nhiều", "cái"),
+    ("một", "cái"),
+    ("tức", "là"),
+    ("gọi", "là"),
+    ("nghĩa", "là"),
+    ("như", "là"),
+    ("ví", "dụ"),
+    ("ảnh", "hưởng"),
+    ("có", "thể"),
+];
+
+/// Valid Vietnamese 2-word compounds whose second syllable looks like a preposition/classifier
+/// (e.g. `"hiện tại"`, `"công việc"`, `"nhân sự"`, `"cơ bản"`, `"bên trong"`, `"điểm đến"`) —
+/// NEVER split these compounds when backtracking a fallback cut!
+const SAFE_2WORD_COMPOUND_ENDINGS: &[(&str, &str)] = &[
+    ("hiện", "tại"),
+    ("tồn", "tại"),
+    ("công", "việc"),
+    ("làm", "việc"),
+    ("nhân", "sự"),
+    ("thời", "sự"),
+    ("dân", "sự"),
+    ("quân", "sự"),
+    ("lịch", "sự"),
+    ("thực", "sự"),
+    ("sự", "việc"),
+    ("cơ", "bản"),
+    ("phiên", "bản"),
+    ("văn", "bản"),
+    ("nguyên", "bản"),
+    ("bên", "trong"),
+    ("bên", "trên"),
+    ("bên", "dưới"),
+    ("bên", "ngoài"),
+    ("điểm", "đến"),
+    ("sẵn", "có"),
+    ("hiện", "có"),
+    ("thành", "phần"),
+    ("một", "phần"),
+    ("bộ", "phận"),
+    ("mọi", "nơi"),
+    ("khắp", "nơi"),
+    ("tại", "chỗ"),
+    ("đứng", "đầu"),
+    ("ban", "đầu"),
+    ("sau", "cùng"),
+    ("cuối", "cùng"),
+];
+
+/// Backtrack a candidate clause cut past any dangling classifiers/prepositions/determiners
+/// so noun phrases stay intact and never produce truncated translations!
+fn avoid_dangling_tail(rem: &[String], candidate: usize, min_keep: usize) -> usize {
+    let mut cut = candidate.min(rem.len());
+    let floor = min_keep.min(cut);
+    let mut steps = 0usize;
+    while cut > floor && steps < 6 {
+        let last = normalize_token(&rem[cut - 1]);
+        let is_safe_compound = cut >= 2 && {
+            let prev = normalize_token(&rem[cut - 2]);
+            SAFE_2WORD_COMPOUND_ENDINGS
+                .iter()
+                .any(|&(a, b)| a == prev && b == last)
+        };
+        if is_safe_compound {
+            break;
+        }
+        let bad_1 = DANGLING_TAIL_1WORD.contains(&last.as_str());
+        let bad_2 = cut >= 2 && {
+            let prev = normalize_token(&rem[cut - 2]);
+            DANGLING_TAIL_2WORD.iter().any(|&(a, b)| a == prev && b == last)
+        };
+        if bad_1 || bad_2 {
+            cut -= 1;
+            steps += 1;
+        } else {
+            break;
+        }
+    }
+    cut
+}
 
 impl ClauseCommitter {
     pub fn new() -> Self {
         Self {
             committed_words: 0,
             last_tail: Vec::new(),
+            min_words: 24,
+            trigger_words: 46,
+            min_cut: 28,
+            max_cut: 44,
+            fallback_cut: 36,
+        }
+    }
+
+    /// Wordly / Interprefy conference & fast-speech cadence for unpunctuated Offline ASR:
+    /// Vietnamese is monosyllabic (~1.6 VI syllables per EN word), so 20–33 VI syllables = ~14–20 EN words (2 crisp lines).
+    /// Keeps normal conference sentences 100% intact while slicing nonstop fast YouTube monologues (>= 34 syllables)
+    /// into calm 18–30 syllable (2–3 line) thoughts at natural connectors!
+    pub fn new_offline_fast() -> Self {
+        Self {
+            committed_words: 0,
+            last_tail: Vec::new(),
+            min_words: 18,
+            trigger_words: 34,
+            min_cut: 18,
+            max_cut: 30,
+            fallback_cut: 24,
         }
     }
 
@@ -418,7 +566,15 @@ impl ClauseCommitter {
         // Greedily slice completed crisp clauses ONLY inside `conf_words` (never cutting tentative tail!)
         while start < conf_end {
             let rem = &conf_words[start..conf_end];
-            if let Some(cut_len) = find_clean_clause_cut(rem, false) {
+            if let Some(cut_len) = find_clean_clause_cut(
+                rem,
+                false,
+                self.min_words,
+                self.trigger_words,
+                self.min_cut,
+                self.max_cut,
+                self.fallback_cut,
+            ) {
                 let chunk = &rem[..cut_len];
                 let sentence = chunk.join(" ").trim().to_string();
                 if !sentence.is_empty() {
@@ -469,16 +625,32 @@ impl ClauseCommitter {
         let mut start = self.align_offset(&words);
         let mut out: Vec<String> = Vec::new();
 
+        let max_single = self.trigger_words + 2;
         while start < words.len() {
             let rem = &words[start..];
-            if rem.len() <= 48 {
+            if rem.len() <= max_single {
                 let tail = rem.join(" ").trim().to_string();
                 if !tail.is_empty() {
                     out.push(tail);
                 }
                 break;
             }
-            let cut = find_clean_clause_cut(rem, true).unwrap_or(36.min(rem.len()));
+            let cut = find_clean_clause_cut(
+                rem,
+                true,
+                self.min_words,
+                self.trigger_words,
+                self.min_cut,
+                self.max_cut,
+                self.fallback_cut,
+            )
+            .unwrap_or_else(|| {
+                avoid_dangling_tail(
+                    rem,
+                    self.fallback_cut.min(rem.len()),
+                    self.min_cut.saturating_sub(4).max(10),
+                )
+            });
             let chunk = rem[..cut].join(" ").trim().to_string();
             if !chunk.is_empty() {
                 out.push(chunk);
@@ -490,21 +662,30 @@ impl ClauseCommitter {
     }
 }
 
-/// Calm, readable Goldilocks cadence (~22–38 words / ~2–3 lines / ~7–10s per card):
+/// Calm, readable Goldilocks cadence:
 /// - Keeps full thoughts together calmly on screen so audience has time to read & follow effortlessly
-/// - Prevents nonstop 30s YouTube monologues from piling up into 100-word walls of text!
-fn find_clean_clause_cut(rem: &[String], allow_trailing_punct: bool) -> Option<usize> {
+/// - Prevents nonstop fast monologues (YouTube, rapid lecturers) from piling up into 5–6 line walls of text!
+fn find_clean_clause_cut(
+    rem: &[String],
+    allow_trailing_punct: bool,
+    min_words: usize,
+    trigger_words: usize,
+    min_cut: usize,
+    max_cut: usize,
+    fallback_cut: usize,
+) -> Option<usize> {
     let n = rem.len();
-    if n < 24 {
+    if n < min_words {
         return None;
     }
 
-    // Rule A: Strong sentence boundary (`.`, `?`, `!`) once we have a full readable thought (>= 24 words)
+    // Rule A: Strong sentence boundary (`.`, `?`, `!`) once we have a full readable thought
     // When called during interim partials (`!allow_trailing_punct`), require at least 2 confirmed words
-    // AFTER the punctuation (`i + 2 < n`) so Google's temporary trailing `.` never cuts mid-phrase!
+    // AFTER the punctuation (`i + 2 < n`) so temporary trailing `.` never cuts mid-phrase!
     let mut best_sent: Option<usize> = None;
-    for (i, w) in rem.iter().enumerate().take(42.min(n)) {
-        if i + 1 >= 20 && ends_sentence(w) && (allow_trailing_punct || i + 2 < n) {
+    let sent_min = min_words.saturating_sub(4).max(12);
+    for (i, w) in rem.iter().enumerate().take(max_cut.min(n)) {
+        if i + 1 >= sent_min && ends_sentence(w) && (allow_trailing_punct || i + 2 < n) {
             best_sent = Some(i + 1);
         }
     }
@@ -512,40 +693,47 @@ fn find_clean_clause_cut(rem: &[String], allow_trailing_punct: bool) -> Option<u
         return best_sent;
     }
 
-    // Rule B: Comma / semicolon pause once block reaches >= 36 words (prefer cut in 24..=38)
-    if n >= 36 {
-        let max_idx = n.saturating_sub(3).min(38);
-        for i in (24..=max_idx).rev() {
-            let w = &rem[i];
-            if w.ends_with(',') || w.ends_with(';') || w.ends_with(':') {
-                return Some(i + 1);
+    // Rule B: Comma / semicolon pause once block approaches cap
+    let comma_trigger = trigger_words.saturating_sub(10).max(min_words);
+    if n >= comma_trigger {
+        let max_idx = n.saturating_sub(3).min(max_cut);
+        if min_words <= max_idx {
+            for i in (min_words..=max_idx).rev() {
+                let w = &rem[i];
+                if w.ends_with(',') || w.ends_with(';') || w.ends_with(':') {
+                    return Some(i + 1);
+                }
             }
         }
     }
 
-    // Rule C: Gentle anti-wall-of-text cap for nonstop unpunctuated speech (>= 46 words) —
-    // cut right BEFORE a strong 2-word or 1-word clause connector in 28..=44, else at 36 words!
-    if n >= 46 {
-        let hi = 44.min(n - 2);
-        for i in (28..=hi).rev() {
-            if i + 1 < n {
-                let w0 = normalize_token(&rem[i]);
-                let w1 = normalize_token(&rem[i + 1]);
-                if STRONG_2WORD_CONNECTORS
-                    .iter()
-                    .any(|&(a, b)| a == w0 && b == w1)
-                {
-                    return Some(i);
+    // Rule C: Anti-wall-of-text cap for nonstop unpunctuated speech —
+    // cut right BEFORE a strong 2-word or 1-word clause connector in min_cut..=max_cut,
+    // and ALWAYS backtrack past dangling classifiers/prepositions (`cái`, `sự`, `những`, `của`, `đến`...)!
+    if n >= trigger_words {
+        let min_safe = min_cut.saturating_sub(4).max(10);
+        let hi = max_cut.min(n.saturating_sub(2));
+        if min_cut <= hi {
+            for i in (min_cut..=hi).rev() {
+                if i + 1 < n {
+                    let w0 = normalize_token(&rem[i]);
+                    let w1 = normalize_token(&rem[i + 1]);
+                    if STRONG_2WORD_CONNECTORS
+                        .iter()
+                        .any(|&(a, b)| a == w0 && b == w1)
+                    {
+                        return Some(avoid_dangling_tail(rem, i, min_safe));
+                    }
+                }
+            }
+            for i in (min_cut..=hi).rev() {
+                let low = normalize_token(&rem[i]);
+                if STRONG_1WORD_CONNECTORS.contains(&low.as_str()) {
+                    return Some(avoid_dangling_tail(rem, i, min_safe));
                 }
             }
         }
-        for i in (28..=hi).rev() {
-            let low = normalize_token(&rem[i]);
-            if STRONG_1WORD_CONNECTORS.contains(&low.as_str()) {
-                return Some(i);
-            }
-        }
-        return Some(36);
+        return Some(avoid_dangling_tail(rem, fallback_cut.min(n), min_safe));
     }
 
     None
@@ -675,5 +863,41 @@ mod tests {
         assert!(r2.confirmed.starts_with("试图维持朝鲜半岛的和平稳定"));
         assert_eq!(r2.tentative, "并推动该问题的政治解决");
         assert_eq!(r2.full, "试图维持朝鲜半岛的和平稳定，并推动该问题的政治解决");
+    }
+
+    #[test]
+    fn test_clause_committer_offline_fast_prevents_youtube_wall_of_text() {
+        let mut cc = ClauseCommitter::new_offline_fast();
+        // Normal 30-syllable Vietnamese conference sentence (~18 EN words = 2 lines) stays 100% whole
+        let conf = "Trong phiên khai mạc hôm nay chúng tôi giới thiệu các giải pháp tối ưu hóa mật độ xây dựng hệ số sử dụng đất và thông gió đối lưu";
+        let s_conf = cc.on_partial(conf, "nhiệt đới");
+        assert!(s_conf.to_commit.is_empty(), "Normal 30-syllable conference sentence should stay whole");
+
+        // Nonstop fast YouTube monologue (>= 34 syllables) slices cleanly at natural Vietnamese connector
+        cc.reset();
+        let yt = "Thành cái lò đất kế tới là khuôn mặt chỗ này mình té một cú đá ông minh ghi hàm dài tóc vuốt keo bận vết trắng nó rè nguyên ông tây chuyện miền tây nhưng ông này tây thiệt bạn phải tả cho ra người xứ mình áo dài khăn đống mặt tròn";
+        let s_yt = cc.on_partial(yt, "nhìn đẹp");
+        assert!(!s_yt.to_commit.is_empty(), "Nonstop fast speech must slice before becoming a 6-line wall");
+        let wc = s_yt.to_commit[0].split_whitespace().count();
+        assert!((14..=30).contains(&wc), "Expected crisp 14..=30 syllable clause, got {wc}: {}", s_yt.to_commit[0]);
+    }
+
+    #[test]
+    fn test_clause_committer_never_cuts_on_dangling_vi_classifier_or_preposition() {
+        let mut cc = ClauseCommitter::new_offline_fast();
+        // Exact real YouTube conference transcript that previously cut at "...ảnh hưởng đến cái" and "...không có sự"
+        let real_yt = "Hay là mình sẽ trình bày bằng cách nào thì tất cả những cái phương tiện hiện đại đó cũng sẽ ảnh hưởng đến cái hiệu quả của bài báo cáo cuối cùng đó là người tham dự";
+        let step = cc.on_partial(real_yt, "họ im re");
+        assert!(!step.to_commit.is_empty(), "Expected clean clause slice");
+        let last = step.to_commit[0]
+            .split_whitespace()
+            .last()
+            .unwrap_or("")
+            .to_lowercase();
+        assert!(
+            !matches!(last.as_str(), "cái" | "đến" | "sự" | "của" | "những" | "các" | "cho" | "với"),
+            "Clause must NOT end on dangling word '{last}': {}",
+            step.to_commit[0]
+        );
     }
 }

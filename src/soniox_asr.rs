@@ -213,157 +213,240 @@ pub async fn start_soniox_stream(
     };
 
     let task = tokio::spawn(async move {
-        let (mut ws_tx, mut ws_rx) = ws_stream.split();
-        let mut final_orig: Vec<String> = Vec::new();
-        let mut final_trans: Vec<String> = Vec::new();
-        let mut last_src_iso = String::new();
-        let mut last_send = Instant::now();
-        let mut keepalive_tick = tokio::time::interval(Duration::from_secs(10));
-        keepalive_tick.tick().await; // consume initial immediate tick
+        let silence_200ms = vec![0u8; 6400]; // 200ms @ 16kHz PCM16LE for WASAPI Loopback / ScreenCaptureKit idle flush
+        let mut cur_ws = Some(ws_stream);
+        let mut consecutive_errs = 0u32;
 
         loop {
             if stop_clone.load(Ordering::Relaxed) {
-                let _ = ws_tx.send(Message::Text("".into())).await;
                 break;
             }
-            tokio::select! {
-                maybe_pcm = audio_rx.recv() => {
-                    match maybe_pcm {
-                        Some(samples) => {
-                            let bytes = f32_to_pcm16le(&samples);
-                            if ws_tx.send(Message::Binary(bytes.into())).await.is_err() {
-                                let _ = event_tx.send(SonioxEvent::Error("Mất kết nối WebSocket Soniox".to_string()));
-                                break;
-                            }
-                            last_send = Instant::now();
-                        }
-                        None => {
-                            let _ = ws_tx.send(Message::Text("".into())).await;
-                            break;
-                        }
+            let ws_conn = match cur_ws.take() {
+                Some(ws) => ws,
+                None => {
+                    consecutive_errs += 1;
+                    if consecutive_errs > 5 {
+                        let _ = event_tx.send(SonioxEvent::Error(
+                            "Soniox mất kết nối sau 5 lần thử kết nối lại".to_string(),
+                        ));
+                        break;
                     }
-                }
-                _ = keepalive_tick.tick() => {
-                    if last_send.elapsed() >= Duration::from_secs(9) {
-                        let _ = ws_tx.send(Message::Text(r#"{"type":"keepalive"}"#.into())).await;
-                        last_send = Instant::now();
+                    let backoff_ms = (800u64 << (consecutive_errs - 1).min(4)).min(6000);
+                    tracing::warn!("Soniox reconnecting (#{consecutive_errs}) in {backoff_ms}ms...");
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                    if stop_clone.load(Ordering::Relaxed) {
+                        break;
                     }
-                }
-                maybe_msg = ws_rx.next() => {
-                    match maybe_msg {
-                        Some(Ok(Message::Text(txt))) => {
-                            let Ok(data) = serde_json::from_str::<serde_json::Value>(&txt) else {
+                    let Ok(mut req) = SONIOX_WS_URL.into_client_request() else {
+                        break;
+                    };
+                    if let Ok(hv) = HeaderValue::from_str(&format!("Bearer {key}")) {
+                        req.headers_mut().insert("Authorization", hv);
+                    }
+                    match tokio::time::timeout(Duration::from_secs(10), connect_async(req)).await {
+                        Ok(Ok((mut ws, _))) => {
+                            let cfg = build_start_config(&key, &source_lang, &target_lang);
+                            if ws.send(Message::Text(cfg.to_string().into())).await.is_err() {
                                 continue;
-                            };
-                            if let Some(code) = data.get("error_code").and_then(|c| c.as_i64()) {
-                                let msg = data
-                                    .get("error_message")
-                                    .and_then(|m| m.as_str())
-                                    .unwrap_or("Lỗi Soniox");
-                                let _ = event_tx.send(SonioxEvent::Error(format!("Soniox ({code}): {msg}")));
-                                break;
                             }
+                            ws
+                        }
+                        _ => continue,
+                    }
+                }
+            };
 
-                            let lat_ms = (last_send.elapsed().as_secs_f64() * 1000.0).clamp(25.0, 2500.0);
-                            let mut nonfinal_orig: Vec<String> = Vec::new();
-                            let mut nonfinal_trans: Vec<String> = Vec::new();
-                            let mut saw_endpoint = false;
+            let (mut ws_tx, mut ws_rx) = ws_conn.split();
+            let mut final_orig: Vec<String> = Vec::new();
+            let mut final_trans: Vec<String> = Vec::new();
+            let mut last_src_iso = String::new();
+            let mut last_send = Instant::now();
+            let mut keepalive_tick = tokio::time::interval(Duration::from_secs(10));
+            keepalive_tick.tick().await;
+            let mut active_speech = false;
+            let mut idle_silence_sent = 0u32;
+            let mut channel_closed = false;
+            let mut fatal_auth_error = false;
+            let session_start = Instant::now();
 
-                            if let Some(tokens) = data.get("tokens").and_then(|t| t.as_array()) {
-                                for tok in tokens {
-                                    let text = tok.get("text").and_then(|x| x.as_str()).unwrap_or("");
-                                    if text.is_empty() {
-                                        continue;
-                                    }
-                                    if text == "<end>" {
-                                        saw_endpoint = true;
-                                        continue;
-                                    }
-                                    if text == "<fin>" {
-                                        continue;
-                                    }
-                                    let is_final = tok.get("is_final").and_then(|b| b.as_bool()).unwrap_or(false);
-                                    let t_status = tok
-                                        .get("translation_status")
-                                        .and_then(|s| s.as_str())
-                                        .unwrap_or("none")
-                                        .to_lowercase();
-
-                                    if t_status == "translation" {
-                                        if let Some(sl) = tok.get("source_language").and_then(|s| s.as_str()) {
-                                            if !sl.trim().is_empty() {
-                                                last_src_iso = sl.trim().to_lowercase();
-                                            }
-                                        }
-                                        if is_final {
-                                            final_trans.push(text.to_string());
-                                        } else {
-                                            nonfinal_trans.push(text.to_string());
-                                        }
-                                    } else {
-                                        if let Some(lang) = tok.get("language").and_then(|s| s.as_str()) {
-                                            if !lang.trim().is_empty() {
-                                                last_src_iso = lang.trim().to_lowercase();
-                                            }
-                                        }
-                                        if is_final {
-                                            final_orig.push(text.to_string());
-                                        } else {
-                                            nonfinal_orig.push(text.to_string());
-                                        }
-                                    }
+            loop {
+                if stop_clone.load(Ordering::Relaxed) {
+                    let _ = ws_tx.send(Message::Text("".into())).await;
+                    break;
+                }
+                tokio::select! {
+                    maybe_pcm = tokio::time::timeout(Duration::from_millis(200), audio_rx.recv()) => {
+                        match maybe_pcm {
+                            Ok(Some(samples)) => {
+                                let rms = (samples.iter().map(|s| s * s).sum::<f32>()
+                                    / samples.len().max(1) as f32)
+                                    .sqrt();
+                                if rms > 0.008 {
+                                    active_speech = true;
+                                    idle_silence_sent = 0;
                                 }
-                            }
-
-                            let detected = if source_lang != "auto" {
-                                source_lang.clone()
-                            } else if !last_src_iso.is_empty() {
-                                soniox_iso_to_nllb(&last_src_iso, &fallback_src)
-                            } else {
-                                fallback_src.clone()
-                            };
-
-                            if saw_endpoint || data.get("finished").and_then(|b| b.as_bool()).unwrap_or(false) {
-                                let orig = join_clean(&final_orig);
-                                let trans = join_clean(&final_trans);
-                                final_orig.clear();
-                                final_trans.clear();
-                                if !orig.is_empty() || !trans.is_empty() {
-                                    let _ = event_tx.send(SonioxEvent::Final {
-                                        orig: if orig.is_empty() { trans.clone() } else { orig },
-                                        trans,
-                                        detected_lang: detected,
-                                        latency_ms: (lat_ms * 10.0).round() / 10.0,
-                                    });
-                                }
-                                if data.get("finished").and_then(|b| b.as_bool()).unwrap_or(false) {
+                                let bytes = f32_to_pcm16le(&samples);
+                                if ws_tx.send(Message::Binary(bytes.into())).await.is_err() {
+                                    tracing::warn!("Soniox WebSocket send failed — will reconnect");
                                     break;
                                 }
-                            } else {
-                                let mut all_o = final_orig.clone();
-                                all_o.extend(nonfinal_orig);
-                                let mut all_t = final_trans.clone();
-                                all_t.extend(nonfinal_trans);
-                                let orig = join_clean(&all_o);
-                                let trans = join_clean(&all_t);
-                                if !orig.is_empty() || !trans.is_empty() {
-                                    let _ = event_tx.send(SonioxEvent::Partial {
-                                        orig,
-                                        trans,
-                                        detected_lang: detected,
-                                        latency_ms: (lat_ms * 10.0).round() / 10.0,
-                                    });
+                                last_send = Instant::now();
+                            }
+                            Ok(None) => {
+                                let _ = ws_tx.send(Message::Text("".into())).await;
+                                channel_closed = true;
+                                break;
+                            }
+                            Err(_) => {
+                                // Windows WASAPI Loopback / macOS ScreenCaptureKit emit nothing on silence:
+                                // send 200ms zero PCM up to 2.0s so Soniox endpointing flushes the final utterance!
+                                if active_speech && idle_silence_sent < 10 {
+                                    idle_silence_sent += 1;
+                                    if ws_tx.send(Message::Binary(silence_200ms.clone().into())).await.is_err() {
+                                        break;
+                                    }
+                                    last_send = Instant::now();
                                 }
                             }
                         }
-                        Some(Ok(Message::Close(_))) | None => break,
-                        Some(Err(e)) => {
-                            let _ = event_tx.send(SonioxEvent::Error(format!("Soniox WS error: {e}")));
-                            break;
+                    }
+                    _ = keepalive_tick.tick() => {
+                        if last_send.elapsed() >= Duration::from_secs(9) {
+                            let _ = ws_tx.send(Message::Text(r#"{"type":"keepalive"}"#.into())).await;
+                            last_send = Instant::now();
                         }
-                        _ => {}
+                    }
+                    maybe_msg = ws_rx.next() => {
+                        match maybe_msg {
+                            Some(Ok(Message::Text(txt))) => {
+                                let Ok(data) = serde_json::from_str::<serde_json::Value>(&txt) else {
+                                    continue;
+                                };
+                                if let Some(code) = data.get("error_code").and_then(|c| c.as_i64()) {
+                                    let msg = data
+                                        .get("error_message")
+                                        .and_then(|m| m.as_str())
+                                        .unwrap_or("Lỗi Soniox");
+                                    let _ = event_tx.send(SonioxEvent::Error(format!("Soniox ({code}): {msg}")));
+                                    if matches!(code, 401 | 402 | 403) {
+                                        fatal_auth_error = true;
+                                    }
+                                    break;
+                                }
+                                if session_start.elapsed() >= Duration::from_secs(5) {
+                                    consecutive_errs = 0;
+                                }
+
+                                let lat_ms = (last_send.elapsed().as_secs_f64() * 1000.0).clamp(25.0, 2500.0);
+                                let mut nonfinal_orig: Vec<String> = Vec::new();
+                                let mut nonfinal_trans: Vec<String> = Vec::new();
+                                let mut saw_endpoint = false;
+
+                                if let Some(tokens) = data.get("tokens").and_then(|t| t.as_array()) {
+                                    for tok in tokens {
+                                        let text = tok.get("text").and_then(|x| x.as_str()).unwrap_or("");
+                                        if text.is_empty() {
+                                            continue;
+                                        }
+                                        if text == "<end>" {
+                                            saw_endpoint = true;
+                                            continue;
+                                        }
+                                        if text == "<fin>" {
+                                            continue;
+                                        }
+                                        let is_final = tok.get("is_final").and_then(|b| b.as_bool()).unwrap_or(false);
+                                        let t_status = tok
+                                            .get("translation_status")
+                                            .and_then(|s| s.as_str())
+                                            .unwrap_or("none")
+                                            .to_lowercase();
+
+                                        if t_status == "translation" {
+                                            if let Some(sl) = tok.get("source_language").and_then(|s| s.as_str()) {
+                                                if !sl.trim().is_empty() {
+                                                    last_src_iso = sl.trim().to_lowercase();
+                                                }
+                                            }
+                                            if is_final {
+                                                final_trans.push(text.to_string());
+                                            } else {
+                                                nonfinal_trans.push(text.to_string());
+                                            }
+                                        } else {
+                                            if let Some(lang) = tok.get("language").and_then(|s| s.as_str()) {
+                                                if !lang.trim().is_empty() {
+                                                    last_src_iso = lang.trim().to_lowercase();
+                                                }
+                                            }
+                                            if is_final {
+                                                final_orig.push(text.to_string());
+                                            } else {
+                                                nonfinal_orig.push(text.to_string());
+                                            }
+                                        }
+                                    }
+                                }
+
+                                let detected = if source_lang != "auto" {
+                                    source_lang.clone()
+                                } else if !last_src_iso.is_empty() {
+                                    soniox_iso_to_nllb(&last_src_iso, &fallback_src)
+                                } else {
+                                    fallback_src.clone()
+                                };
+
+                                if saw_endpoint || data.get("finished").and_then(|b| b.as_bool()).unwrap_or(false) {
+                                    let orig = join_clean(&final_orig);
+                                    let trans = join_clean(&final_trans);
+                                    final_orig.clear();
+                                    final_trans.clear();
+                                    active_speech = false;
+                                    idle_silence_sent = 0;
+                                    if !orig.is_empty() || !trans.is_empty() {
+                                        let _ = event_tx.send(SonioxEvent::Final {
+                                            orig: if orig.is_empty() { trans.clone() } else { orig },
+                                            trans,
+                                            detected_lang: detected,
+                                            latency_ms: (lat_ms * 10.0).round() / 10.0,
+                                        });
+                                    }
+                                    if data.get("finished").and_then(|b| b.as_bool()).unwrap_or(false) {
+                                        break;
+                                    }
+                                } else {
+                                    let mut all_o = final_orig.clone();
+                                    all_o.extend(nonfinal_orig);
+                                    let mut all_t = final_trans.clone();
+                                    all_t.extend(nonfinal_trans);
+                                    let orig = join_clean(&all_o);
+                                    let trans = join_clean(&all_t);
+                                    if !orig.is_empty() || !trans.is_empty() {
+                                        let _ = event_tx.send(SonioxEvent::Partial {
+                                            orig,
+                                            trans,
+                                            detected_lang: detected,
+                                            latency_ms: (lat_ms * 10.0).round() / 10.0,
+                                        });
+                                    }
+                                }
+                            }
+                            Some(Ok(Message::Close(_))) | None => {
+                                tracing::warn!("Soniox WebSocket closed — will reconnect if active");
+                                break;
+                            }
+                            Some(Err(e)) => {
+                                tracing::warn!("Soniox WS error (reconnecting): {e}");
+                                break;
+                            }
+                            _ => {}
+                        }
                     }
                 }
+            }
+
+            if channel_closed || fatal_auth_error || stop_clone.load(Ordering::Relaxed) {
+                break;
             }
         }
     });

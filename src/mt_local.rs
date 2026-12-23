@@ -8,17 +8,47 @@ use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::sampling::LlamaSampler;
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
+
+const MT_N_CTX: u32 = 2048;
+const MT_N_BATCH: usize = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MtPriority {
+    Pass1 = 0,
+    Fanout = 1,
+    Pass2 = 2,
+    Preview = 3,
+    Backfill = 4,
+}
+
+impl MtPriority {
+    fn idx(self) -> usize {
+        self as usize
+    }
+
+    fn cap(self) -> usize {
+        match self {
+            Self::Pass1 => 16,
+            Self::Fanout => 6,  // Drop stale multi-lang fanout backlog on slow GPUs to keep mobile live!
+            Self::Pass2 => 8,
+            Self::Preview => 1, // Always keep only the latest preview
+            Self::Backfill => 6,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetalMtFlavor {
     GemmaX2,
     HyMt2,
+    HyMt3,
     HyMt7B,
 }
 
@@ -28,23 +58,35 @@ impl MetalMtFlavor {
         {
             match self {
                 Self::GemmaX2 => "Apple Metal GPU (GemmaX2-28-2B Q4_K_M)",
-                Self::HyMt2 => "Apple Metal GPU (Hy-MT2-1.8B Q4_K_M)",
-                Self::HyMt7B => "Apple Metal GPU (HY-MT1.5-7B Q4_K_M)",
+                Self::HyMt2 => "Apple Metal GPU (Hy-MT2-1.8B)",
+                Self::HyMt3 => "Apple Metal GPU (Hy-MT3-1.8B Q8_0 • 102 NN)",
+                Self::HyMt7B => "Apple Metal GPU (Hy-MT 7B)",
             }
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(all(not(target_os = "macos"), feature = "windows-vulkan"))]
+        {
+            match self {
+                Self::GemmaX2 => "Vulkan GPU (GemmaX2-28-2B Q4_K_M)",
+                Self::HyMt2 => "Vulkan GPU (Hy-MT2-1.8B)",
+                Self::HyMt3 => "Vulkan GPU (Hy-MT3-1.8B Q8_0 • 102 NN)",
+                Self::HyMt7B => "Vulkan GPU (Hy-MT 7B)",
+            }
+        }
+        #[cfg(all(not(target_os = "macos"), not(feature = "windows-vulkan")))]
         {
             match self {
                 Self::GemmaX2 => "Local Offline (GemmaX2-28-2B Q4_K_M)",
-                Self::HyMt2 => "Local Offline (Hy-MT2-1.8B Q4_K_M)",
-                Self::HyMt7B => "Local Offline (HY-MT1.5-7B Q4_K_M)",
+                Self::HyMt2 => "Local Offline (Hy-MT2-1.8B)",
+                Self::HyMt3 => "Local Offline (Hy-MT3-1.8B Q8_0 • 102 NN)",
+                Self::HyMt7B => "Local Offline (Hy-MT 7B)",
             }
         }
     }
 
     pub fn supports_lang(self, code: &str) -> bool {
         match self {
-            Self::GemmaX2 => true,
+            // Hy-MT3 natively supports 102 languages (VI/EN/ZH/FR/JA/KO + Lao/Khmer)
+            Self::GemmaX2 | Self::HyMt3 => true,
             Self::HyMt2 | Self::HyMt7B => metal_supports_lang(code),
         }
     }
@@ -54,14 +96,17 @@ impl MetalMtFlavor {
     }
 }
 
-#[allow(dead_code)]
-fn infer_flavor_from_path(path: &std::path::Path) -> MetalMtFlavor {
+pub fn infer_flavor_from_path(path: &std::path::Path) -> MetalMtFlavor {
     let low = path
         .file_name()
         .map(|n| n.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if low.contains("gemmax") {
         MetalMtFlavor::GemmaX2
+    } else if low.contains("7b") {
+        MetalMtFlavor::HyMt7B
+    } else if low.contains("mt3") {
+        MetalMtFlavor::HyMt3
     } else {
         MetalMtFlavor::HyMt2
     }
@@ -106,16 +151,89 @@ struct MtRequest {
     context_prev: Vec<String>,
     domain_hint: String,
     token_tx: Option<mpsc::UnboundedSender<String>>,
+    cancel_gen: Option<(Arc<AtomicU64>, u64)>,
     reply: oneshot::Sender<Result<MetalTranslationResult>>,
 }
 
-/// In-process Apple Metal GPU Translator powered by `llama-cpp-2` + GGUF (`GemmaX2-28-2B` or `Hy-MT2-1.8B`).
-/// Runs on a dedicated GPU owner thread with ONE persistent warm Metal KV cache context
-/// (`ctx.clear_kv_cache()` between sentences) — zero subprocess, zero HTTP overhead, live token streaming!
+struct MtQueueState {
+    lanes: [VecDeque<MtRequest>; 5],
+    closed: bool,
+}
+
+struct MtQueue {
+    state: Mutex<MtQueueState>,
+    cv: Condvar,
+}
+
+impl MtQueue {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(MtQueueState {
+                lanes: std::array::from_fn(|_| VecDeque::new()),
+                closed: false,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn push(&self, priority: MtPriority, req: MtRequest) -> Result<()> {
+        let mut g = self
+            .state
+            .lock()
+            .map_err(|_| anyhow!("Local MT queue mutex poisoned"))?;
+        if g.closed {
+            return Err(anyhow!("Local MT worker queue closed"));
+        }
+        let lane = &mut g.lanes[priority.idx()];
+        let cap = priority.cap();
+        while lane.len() >= cap {
+            if let Some(evicted) = lane.pop_front() {
+                drop(evicted.token_tx);
+                let _ = evicted
+                    .reply
+                    .send(Err(anyhow!("Local MT request superseded or queue full")));
+            }
+        }
+        lane.push_back(req);
+        self.cv.notify_one();
+        Ok(())
+    }
+
+    fn pop_blocking(&self) -> Option<MtRequest> {
+        let mut g = self.state.lock().ok()?;
+        loop {
+            for lane in &mut g.lanes {
+                while let Some(req) = lane.pop_front() {
+                    if is_cancelled(req.cancel_gen.as_ref()) {
+                        drop(req.token_tx);
+                        let _ = req.reply.send(Err(anyhow!("Cancelled stale MT request")));
+                        continue;
+                    }
+                    return Some(req);
+                }
+            }
+            if g.closed {
+                return None;
+            }
+            g = self.cv.wait(g).ok()?;
+        }
+    }
+}
+
+fn is_cancelled(cancel_gen: Option<&(Arc<AtomicU64>, u64)>) -> bool {
+    cancel_gen
+        .map(|(gen_ref, expected)| gen_ref.load(Ordering::Relaxed) != *expected)
+        .unwrap_or(false)
+}
+
+/// In-process local GGUF translator powered by `llama-cpp-2` (`Hy-MT2-1.8B`, `GemmaX2-28-2B`, or `HY-MT1.5-7B`).
+/// Uses a bounded priority queue (Pass1 > Fanout > Pass2 > Preview > Backfill) with pre-execution
+/// and per-token cancellation so stale previews never stall live conference translation.
 #[derive(Clone)]
 pub struct MetalMtEngine {
-    tx: mpsc::UnboundedSender<MtRequest>,
+    queue: Arc<MtQueue>,
     loaded: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
     flavor: MetalMtFlavor,
 }
 
@@ -140,125 +258,190 @@ impl MetalMtEngine {
     }
 
     pub fn spawn_with_flavor(model_path: PathBuf, flavor: MetalMtFlavor) -> Self {
-        let (tx, mut rx) = mpsc::unbounded_channel::<MtRequest>();
+        let queue = Arc::new(MtQueue::new());
+        let queue_bg = queue.clone();
         let loaded = Arc::new(AtomicBool::new(false));
         let loaded_clone = loaded.clone();
+        let failed = Arc::new(AtomicBool::new(false));
+        let failed_clone = failed.clone();
 
         std::thread::Builder::new()
-            .name(format!("auravoice-metal-{:?}", flavor).to_lowercase())
+            .name(format!("auravoice-mt-{:?}", flavor).to_lowercase())
             .spawn(move || {
-                // Lazy-initialize shared backend + model + ONE warm Metal GPU context on the first request
-                // so app cold-start stays < 1 ms!
-                let Some(first_req) = rx.blocking_recv() else {
-                    return;
-                };
+                // Keep worker alive with retry cooldown instead of exiting permanently on load error.
+                let mut model_opt: Option<LlamaModel> = None;
+                let mut last_fail_at: Option<Instant> = None;
 
-                let t_load = Instant::now();
-                tracing::info!(
-                    "Loading {} onto Apple Metal GPU: {}",
-                    flavor.label(),
-                    model_path.display()
-                );
-                let backend = match shared_llama_backend() {
-                    Ok(b) => b,
-                    Err(e) => {
-                        let _ = first_req.reply.send(Err(e));
-                        return;
+                while let Some(req) = queue_bg.pop_blocking() {
+                    if is_cancelled(req.cancel_gen.as_ref()) {
+                        drop(req.token_tx);
+                        let _ = req.reply.send(Err(anyhow!("Cancelled stale MT request")));
+                        continue;
                     }
-                };
-                let mparams = LlamaModelParams::default().with_n_gpu_layers(99);
-                let model = match LlamaModel::load_from_file(backend, &model_path, &mparams) {
-                    Ok(m) => m,
-                    Err(e) => {
-                        let _ = first_req
-                            .reply
-                            .send(Err(anyhow!("Không nạp được GGUF ({}): {e}", flavor.label())));
-                        return;
+
+                    // Lazy-load model on first request (preserving <2ms cold start)
+                    if model_opt.is_none() {
+                        if let Some(t_fail) = last_fail_at {
+                            if t_fail.elapsed() < Duration::from_secs(30) {
+                                drop(req.token_tx);
+                                let _ = req.reply.send(Err(anyhow!(
+                                    "Model {} đang tạm nghỉ sau lỗi nạp gần đây",
+                                    flavor.label()
+                                )));
+                                continue;
+                            }
+                        }
+                        let t_load = Instant::now();
+                        tracing::info!(
+                            "Loading {} from {}",
+                            flavor.label(),
+                            model_path.display()
+                        );
+                        let backend = match shared_llama_backend() {
+                            Ok(b) => b,
+                            Err(e) => {
+                                failed_clone.store(true, Ordering::SeqCst);
+                                last_fail_at = Some(Instant::now());
+                                drop(req.token_tx);
+                                let _ = req.reply.send(Err(e));
+                                continue;
+                            }
+                        };
+                        #[cfg(any(
+                            target_os = "macos",
+                            feature = "windows-vulkan",
+                            feature = "windows-cuda"
+                        ))]
+                        let n_gpu_layers: u32 = 99;
+                        #[cfg(not(any(
+                            target_os = "macos",
+                            feature = "windows-vulkan",
+                            feature = "windows-cuda"
+                        )))]
+                        let n_gpu_layers: u32 = 0;
+
+                        let mparams = LlamaModelParams::default().with_n_gpu_layers(n_gpu_layers);
+                        match LlamaModel::load_from_file(backend, &model_path, &mparams) {
+                            Ok(m) => {
+                                tracing::info!(
+                                    "{} loaded in {:.0} ms ({:.1} MB, gpu_layers={})",
+                                    flavor.label(),
+                                    t_load.elapsed().as_secs_f64() * 1000.0,
+                                    m.size() as f64 / (1024.0 * 1024.0),
+                                    n_gpu_layers
+                                );
+                                failed_clone.store(false, Ordering::SeqCst);
+                                loaded_clone.store(true, Ordering::SeqCst);
+                                model_opt = Some(m);
+                            }
+                            Err(e) => {
+                                tracing::error!("Không nạp được GGUF ({}): {e}", flavor.label());
+                                failed_clone.store(true, Ordering::SeqCst);
+                                last_fail_at = Some(Instant::now());
+                                drop(req.token_tx);
+                                let _ = req.reply.send(Err(anyhow!(
+                                    "Không nạp được GGUF ({}): {e}",
+                                    flavor.label()
+                                )));
+                                continue;
+                            }
+                        }
                     }
-                };
-                let n_threads = std::thread::available_parallelism()
-                    .map(|n| (n.get() / 2).clamp(2, 8) as i32)
-                    .unwrap_or(4);
-                let ctx_params = LlamaContextParams::default()
-                    .with_n_ctx(NonZeroU32::new(1024))
-                    .with_n_batch(512)
-                    .with_n_threads(n_threads)
-                    .with_n_threads_batch(n_threads);
-                let mut ctx = match model.new_context(backend, ctx_params) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        let _ = first_req
-                            .reply
-                            .send(Err(anyhow!("new_context Metal GPU failed: {e}")));
-                        return;
+
+                    let backend = match shared_llama_backend() {
+                        Ok(b) => b,
+                        Err(e) => {
+                            drop(req.token_tx);
+                            let _ = req.reply.send(Err(e));
+                            continue;
+                        }
+                    };
+                    let ctx_failed_err: Option<String> = {
+                        let model = model_opt.as_ref().unwrap();
+                        #[cfg(any(
+                            target_os = "macos",
+                            feature = "windows-vulkan",
+                            feature = "windows-cuda"
+                        ))]
+                        let max_threads = 8usize;
+                        #[cfg(not(any(
+                            target_os = "macos",
+                            feature = "windows-vulkan",
+                            feature = "windows-cuda"
+                        )))]
+                        let max_threads = 6usize;
+
+                        let n_threads = std::thread::available_parallelism()
+                            .map(|n| (n.get() / 2).clamp(2, max_threads) as i32)
+                            .unwrap_or(4);
+                        let ctx_params = LlamaContextParams::default()
+                            .with_n_ctx(NonZeroU32::new(MT_N_CTX))
+                            .with_n_batch(MT_N_BATCH as u32)
+                            .with_n_threads(n_threads)
+                            .with_n_threads_batch(n_threads);
+                        match model.new_context(backend, ctx_params) {
+                            Ok(mut ctx) => {
+                                // Process current request and keep reusing this warm context for all subsequent requests
+                                let mut cur_req = Some(req);
+                                while let Some(r) =
+                                    cur_req.take().or_else(|| queue_bg.pop_blocking())
+                                {
+                                    let MtRequest {
+                                        text,
+                                        src_lang,
+                                        tgt_lang,
+                                        glossary,
+                                        context_prev,
+                                        domain_hint,
+                                        token_tx,
+                                        cancel_gen,
+                                        reply,
+                                    } = r;
+                                    let res = run_metal_translation(
+                                        flavor,
+                                        model,
+                                        &mut ctx,
+                                        &text,
+                                        &src_lang,
+                                        &tgt_lang,
+                                        &glossary,
+                                        &context_prev,
+                                        &domain_hint,
+                                        token_tx.as_ref(),
+                                        cancel_gen.as_ref(),
+                                    );
+                                    drop(token_tx);
+                                    let _ = reply.send(res);
+                                }
+                                None
+                            }
+                            Err(e) => {
+                                let msg = e.to_string();
+                                drop(req.token_tx);
+                                let _ = req.reply.send(Err(anyhow!("new_context failed: {msg}")));
+                                Some(msg)
+                            }
+                        }
+                    };
+                    if let Some(err_str) = ctx_failed_err {
+                        tracing::error!("new_context failed ({}): {err_str}", flavor.label());
+                        failed_clone.store(true, Ordering::SeqCst);
+                        loaded_clone.store(false, Ordering::SeqCst);
+                        model_opt = None;
+                        last_fail_at = Some(Instant::now());
+                        continue;
                     }
-                };
-
-                tracing::info!(
-                    "{} + warm Metal KV context ready in {:.0} ms ({:.1} MB)",
-                    flavor.label(),
-                    t_load.elapsed().as_secs_f64() * 1000.0,
-                    model.size() as f64 / (1024.0 * 1024.0)
-                );
-                loaded_clone.store(true, Ordering::SeqCst);
-
-                let MtRequest {
-                    text,
-                    src_lang,
-                    tgt_lang,
-                    glossary,
-                    context_prev,
-                    domain_hint,
-                    token_tx,
-                    reply,
-                } = first_req;
-                let res0 = run_metal_translation(
-                    flavor,
-                    &model,
-                    &mut ctx,
-                    &text,
-                    &src_lang,
-                    &tgt_lang,
-                    &glossary,
-                    &context_prev,
-                    &domain_hint,
-                    token_tx.as_ref(),
-                );
-                // Drop token_tx BEFORE sending reply so any streaming forwarder sees EOF immediately!
-                drop(token_tx);
-                let _ = reply.send(res0);
-
-                // Reuse the exact same warm Metal GPU context across all subsequent translations!
-                while let Some(req) = rx.blocking_recv() {
-                    let MtRequest {
-                        text,
-                        src_lang,
-                        tgt_lang,
-                        glossary,
-                        context_prev,
-                        domain_hint,
-                        token_tx,
-                        reply,
-                    } = req;
-                    let res = run_metal_translation(
-                        flavor,
-                        &model,
-                        &mut ctx,
-                        &text,
-                        &src_lang,
-                        &tgt_lang,
-                        &glossary,
-                        &context_prev,
-                        &domain_hint,
-                        token_tx.as_ref(),
-                    );
-                    drop(token_tx);
-                    let _ = reply.send(res);
+                    break;
                 }
             })
-            .expect("spawn metal mt thread");
+            .expect("spawn local mt thread");
 
-        Self { tx, loaded, flavor }
+        Self {
+            queue,
+            loaded,
+            failed,
+            flavor,
+        }
     }
 
     pub fn flavor(&self) -> MetalMtFlavor {
@@ -278,8 +461,11 @@ impl MetalMtEngine {
         self.loaded.load(Ordering::Relaxed)
     }
 
-    /// Fire-and-forget background Metal GPU pre-warm when user clicks Start Capture
-    /// (preserves 0.3 ms app cold-start & 11 MB idle RAM, while ensuring first academic sentence finishes in ~1.0s!).
+    pub fn is_healthy(&self) -> bool {
+        !self.failed.load(Ordering::Relaxed)
+    }
+
+    /// Fire-and-forget background pre-warm when user clicks Start Capture.
     pub fn warmup_async(&self) {
         if self.is_loaded() {
             return;
@@ -287,13 +473,15 @@ impl MetalMtEngine {
         let me = self.clone();
         tokio::spawn(async move {
             let _ = me
-                .translate_full(
+                .translate_with_priority(
                     String::new(),
                     "vie_Latn".to_string(),
                     "eng_Latn".to_string(),
                     vec![],
                     vec![],
                     String::new(),
+                    None,
+                    MtPriority::Backfill,
                     None,
                 )
                 .await;
@@ -340,9 +528,37 @@ impl MetalMtEngine {
         domain_hint: String,
         token_tx: Option<mpsc::UnboundedSender<String>>,
     ) -> Result<MetalTranslationResult> {
+        self.translate_with_priority(
+            text,
+            src_lang,
+            tgt_lang,
+            glossary,
+            context_prev,
+            domain_hint,
+            token_tx,
+            MtPriority::Pass1,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn translate_with_priority(
+        &self,
+        text: String,
+        src_lang: String,
+        tgt_lang: String,
+        glossary: Vec<(String, String)>,
+        context_prev: Vec<String>,
+        domain_hint: String,
+        token_tx: Option<mpsc::UnboundedSender<String>>,
+        priority: MtPriority,
+        cancel_gen: Option<(Arc<AtomicU64>, u64)>,
+    ) -> Result<MetalTranslationResult> {
         let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send(MtRequest {
+        self.queue.push(
+            priority,
+            MtRequest {
                 text,
                 src_lang,
                 tgt_lang,
@@ -350,10 +566,11 @@ impl MetalMtEngine {
                 context_prev,
                 domain_hint,
                 token_tx,
+                cancel_gen,
                 reply: reply_tx,
-            })
-            .map_err(|_| anyhow!("Metal MT worker channel closed"))?;
-        reply_rx.await.context("Metal MT worker dropped reply")?
+            },
+        )?;
+        reply_rx.await.context("Local MT worker dropped reply")?
     }
 }
 
@@ -368,67 +585,91 @@ fn build_hymt2_prompt(
     domain_hint: &str,
 ) -> String {
     let info = find_lang(tgt_lang);
-    let bg = context_prev
+    let prev_items: Vec<&str> = context_prev
         .iter()
+        .rev()
+        .take(3)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+        .collect();
+    let has_bilingual_ctx = prev_items.iter().any(|s| s.contains(" => "));
+    let bg = if has_bilingual_ctx {
+        prev_items.join("\n")
+    } else {
+        prev_items.join(" ")
+    };
+    let glossary_capped = &glossary[..glossary.len().min(12)];
 
-    let user_msg = if info.code == "zho_Hans" || info.code == "zho_Hant" {
-        let tgt_zh = if info.code == "zho_Hant" {
-            "繁体中文"
-        } else {
-            "简体中文"
+    let user_msg = if matches!(info.code, "zho_Hans" | "zho_Hant" | "jpn_Jpan") {
+        // Tencent Hy-MT3 uses Chinese instructions for ZH and JA (avoids SOV clause omission in VI->JA)
+        let tgt_zh = match info.code {
+            "zho_Hant" => "繁体中文",
+            "jpn_Jpan" => "日语",
+            _ => "简体中文",
         };
         let mut blocks: Vec<String> = Vec::new();
-        if !glossary.is_empty() {
+        if !domain_hint.trim().is_empty() {
+            let compact = domain_hint.split('.').next().unwrap_or(domain_hint).trim();
+            if !compact.is_empty() {
+                blocks.push(format!("领域：{compact}。"));
+            }
+        } else {
+            blocks.push("场景：现场会议与演讲同声传译。".to_string());
+        }
+        if !glossary_capped.is_empty() {
             let mut lines = vec!["参考下面的翻译：".to_string()];
-            for (src, tgt) in glossary {
+            for (src, tgt) in glossary_capped {
                 lines.push(format!("{src} 翻译成 {tgt}"));
             }
             blocks.push(lines.join("\n"));
         }
         if !bg.is_empty() {
             blocks.push(format!(
-                "{bg}\n参考上面的信息，把下面的文本翻译成{tgt_zh}，注意不需要翻译上文，也不要额外解释：\n{clean}"
+                "{bg}\n参考上面的信息，把下面的文本翻译成{tgt_zh}，注意不需要翻译上文，只需要输出翻译后的结果，不要额外解释：\n\n{clean}"
             ));
         } else {
             blocks.push(format!(
-                "将以下文本翻译为{tgt_zh}，注意只需要输出翻译后的结果，不要额外解释：\n{clean}"
+                "将以下文本翻译为{tgt_zh}，注意只需要输出翻译后的结果，不要额外解释：\n\n{clean}"
             ));
         }
         blocks.join("\n")
     } else {
-        let tgt_spec = match info.code {
-            "kor_Hang" => "polite formal Korean",
-            "jpn_Jpan" => "polite formal Japanese",
-            _ => info.english,
-        };
+        // Exact official Tencent Hy-MT3 SFT prompt format (clean standard language name)
+        let tgt_name = info.english;
         let mut blocks: Vec<String> = Vec::new();
-        if !glossary.is_empty() {
-            let mut lines = vec!["Reference the following translations:".to_string()];
-            for (src, tgt) in glossary {
-                lines.push(format!("{src} translates to {tgt}"));
-            }
-            blocks.push(lines.join("\n"));
-        } else if !domain_hint.trim().is_empty() {
-            // Concise 1-line domain hint ONLY when no explicit glossary matched
+        if !domain_hint.trim().is_empty() {
             let compact = domain_hint.split('.').next().unwrap_or(domain_hint).trim();
             if !compact.is_empty() {
                 blocks.push(format!("Domain: {compact}."));
             }
+        } else {
+            blocks.push("Context: Live conference presentation before an audience.".to_string());
         }
+        if !glossary_capped.is_empty() {
+            let mut lines = vec!["Reference the following translations:".to_string()];
+            for (src, tgt) in glossary_capped {
+                lines.push(format!("{src} translates to {tgt}"));
+            }
+            blocks.push(lines.join("\n"));
+        }
+        let rule_clause = if !glossary_capped.is_empty() {
+            "Note that you must ONLY output the translated result without any additional explanation:"
+        } else {
+            "Note that you should only output the translated result without any additional explanation:"
+        };
         if !bg.is_empty() {
             blocks.push(format!(
-                "{bg}\nReference the above context (do not translate it). Translate the following segment into {tgt_spec}, without additional explanation:\n{clean}"
+                "{bg}\nReference the above context (do not translate it). Translate the following text into {tgt_name}. {rule_clause}\n\n{clean}"
             ));
         } else {
             blocks.push(format!(
-                "Translate the following segment into {tgt_spec}, without additional explanation.\n{clean}"
+                "Translate the following text into {tgt_name}. {rule_clause}\n\n{clean}"
             ));
         }
-        blocks.join("\n")
+        blocks.join("\n\n")
     };
 
     // Exact Hunyuan-MT2 chat template verified from Hy-MT2-1.8B-Q4_K_M.gguf metadata
@@ -446,7 +687,12 @@ fn gemmax_lang_name(code: &str) -> &'static str {
 /// Official `xiaomi-research/gemmax` translation instruction template:
 /// `Translate this from <src> to <tgt>:\n<src>: <text>\n<tgt>:`
 fn build_gemmax2_prompt(clean: &str, src_lang: &str, tgt_lang: &str) -> String {
-    let src_name = gemmax_lang_name(src_lang);
+    let eff_src = if src_lang.trim().is_empty() || src_lang == "auto" {
+        infer_src_lang(clean)
+    } else {
+        src_lang
+    };
+    let src_name = gemmax_lang_name(eff_src);
     let tgt_name = gemmax_lang_name(tgt_lang);
     format!("Translate this from {src_name} to {tgt_name}:\n{src_name}: {clean}\n{tgt_name}:")
 }
@@ -508,6 +754,7 @@ fn run_metal_translation(
     context_prev: &[String],
     domain_hint: &str,
     token_tx: Option<&mpsc::UnboundedSender<String>>,
+    cancel_gen: Option<&(Arc<AtomicU64>, u64)>,
 ) -> Result<MetalTranslationResult> {
     let clean = text.trim();
     if clean.is_empty() {
@@ -520,38 +767,69 @@ fn run_metal_translation(
             backend: flavor.label().to_string(),
         });
     }
+    if is_cancelled(cancel_gen) {
+        return Err(anyhow!("Cancelled stale MT request"));
+    }
 
     let t0 = Instant::now();
     ctx.clear_kv_cache();
     let prompt = match flavor {
         MetalMtFlavor::GemmaX2 => build_gemmax2_prompt(clean, src_lang, tgt_lang),
-        MetalMtFlavor::HyMt2 | MetalMtFlavor::HyMt7B => {
+        MetalMtFlavor::HyMt2 | MetalMtFlavor::HyMt3 | MetalMtFlavor::HyMt7B => {
             build_hymt2_prompt(clean, tgt_lang, glossary, context_prev, domain_hint)
         }
     };
     let vocab = model.vocab();
     let add_bos = matches!(flavor, MetalMtFlavor::GemmaX2);
-    let prompt_tokens = vocab.tokenize(prompt.as_bytes(), add_bos, true);
+    let mut prompt_tokens = vocab.tokenize(prompt.as_bytes(), add_bos, true);
     if prompt_tokens.is_empty() {
         return Err(anyhow!("Prompt tokenization returned 0 tokens"));
     }
-
-    let mut batch = LlamaBatch::new(512, 1);
-    let last_idx = (prompt_tokens.len() - 1) as i32;
-    for (i, &tok) in prompt_tokens.iter().enumerate() {
-        batch
-            .add(tok, i as i32, &[0], i as i32 == last_idx)
-            .map_err(|e| anyhow!("batch.add prompt failed: {e}"))?;
+    let max_prompt = (MT_N_CTX as usize).saturating_sub(160);
+    if prompt_tokens.len() > max_prompt {
+        tracing::warn!(
+            "Prompt tokens ({}) exceeded safe budget ({}); truncating prefix",
+            prompt_tokens.len(),
+            max_prompt
+        );
+        let drop_n = prompt_tokens.len() - max_prompt;
+        prompt_tokens.drain(..drop_n);
     }
-    ctx.decode(&mut batch)
-        .map_err(|e| anyhow!("prompt decode failed: {e}"))?;
 
-    let mut sampler = LlamaSampler::greedy();
+    // Chunked prompt prefill safely handles prompts > 512 tokens without batch overflow!
+    let mut batch = LlamaBatch::new(MT_N_BATCH, 1);
+    let total_prompt = prompt_tokens.len();
+    let mut offset = 0usize;
+    while offset < total_prompt {
+        if is_cancelled(cancel_gen) {
+            return Err(anyhow!("Cancelled stale MT request"));
+        }
+        batch.clear();
+        let end = (offset + MT_N_BATCH).min(total_prompt);
+        for (i, &tok) in prompt_tokens[offset..end].iter().enumerate() {
+            let pos = (offset + i) as i32;
+            let is_last = offset + i + 1 == total_prompt;
+            batch
+                .add(tok, pos, &[0], is_last)
+                .map_err(|e| anyhow!("batch.add prompt failed: {e}"))?;
+        }
+        ctx.decode(&mut batch)
+            .map_err(|e| anyhow!("prompt decode failed: {e}"))?;
+        offset = end;
+    }
+
+    // Official Hy-MT3 repetition_penalty = 1.05 prevents loops without distorting exact wording
+    let mut sampler = LlamaSampler::chain_simple([
+        LlamaSampler::penalties(model.n_vocab(), 64, 1.05, 0.0, 0.0),
+        LlamaSampler::greedy(),
+    ]);
+    let ctx_room = (MT_N_CTX as usize).saturating_sub(total_prompt + 1);
     let max_new = (clean.split_whitespace().count() * 6)
         .max(clean.chars().count() * 2)
-        .clamp(64, 256);
+        .clamp(64, 256)
+        .min(ctx_room.max(1));
 
-    let mut n_cur = prompt_tokens.len() as i32;
+    let mut n_cur = total_prompt as i32;
     let mut raw_bytes: Vec<u8> = Vec::with_capacity(512);
     let mut utf8_emitted_len = 0usize;
     let mut word_buf = WordStreamBuffer::new(75);
@@ -559,6 +837,9 @@ fn run_metal_translation(
     let mut first_token_ms = 0.0f64;
 
     for _ in 0..max_new {
+        if is_cancelled(cancel_gen) {
+            return Err(anyhow!("Cancelled stale MT request"));
+        }
         let token = sampler.sample(&ctx, batch.n_tokens() - 1);
         sampler.accept(token);
         if vocab.is_eog(token) {
@@ -649,7 +930,7 @@ pub fn metal_supports_lang(code: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_gemmax2_prompt, metal_supports_lang, MetalMtFlavor};
+    use super::{build_gemmax2_prompt, build_hymt2_prompt, metal_supports_lang, MetalMtFlavor};
 
     #[test]
     fn test_metal_supports_lang_guards_lao_and_khmer() {
@@ -689,5 +970,33 @@ mod tests {
             p_en,
             "Translate this from Vietnamese to English:\nVietnamese: Xin chào\nEnglish:"
         );
+        // "auto" with Vietnamese diacritics must infer Vietnamese, not fall back to English!
+        let p_auto_vi = build_gemmax2_prompt("Xin chào đại biểu", "auto", "lao_Laoo");
+        assert_eq!(
+            p_auto_vi,
+            "Translate this from Vietnamese to Lao:\nVietnamese: Xin chào đại biểu\nLao:"
+        );
+    }
+
+    #[test]
+    fn test_build_hymt2_prompt_bilingual_context_and_conference_register() {
+        let ctx = vec![
+            "Chúng tôi thuyết trình trước khán giả. => We are presenting to an audience.".to_string(),
+            "Nhiều người không tương tác. => Many people do not interact.".to_string(),
+        ];
+        let glossary = vec![("ở dưới".to_string(), "in the audience".to_string())];
+        let p = build_hymt2_prompt(
+            "Họ nghe điện thoại ở dưới.",
+            "eng_Latn",
+            &glossary,
+            &ctx,
+            "",
+        );
+        assert!(p.contains("Context: Live conference presentation before an audience."));
+        assert!(p.contains("ở dưới translates to in the audience"));
+        assert!(p.contains("Chúng tôi thuyết trình trước khán giả. => We are presenting to an audience.\nNhiều người không tương tác. => Many people do not interact."));
+
+        let p_zh = build_hymt2_prompt("Xin chào đại biểu", "zho_Hans", &[], &[], "");
+        assert!(p_zh.contains("场景：现场会议与演讲同声传译。"));
     }
 }

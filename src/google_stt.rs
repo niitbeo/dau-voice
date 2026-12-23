@@ -20,8 +20,8 @@ pub fn nllb_to_google_locale(code: &str) -> &'static str {
         "eng_Latn" => "en-US",
         "kor_Hang" => "ko-KR",
         "jpn_Jpan" => "ja-JP",
-        "zho_Hans" => "zh",
-        "zho_Hant" => "zh-TW",
+        "zho_Hans" => "cmn-Hans-CN",
+        "zho_Hant" => "cmn-Hant-TW",
         "tha_Thai" => "th-TH",
         "fra_Latn" => "fr-FR",
         "deu_Latn" => "de-DE",
@@ -484,10 +484,8 @@ pub async fn probe_google_stt_key(api_key: &str) -> Result<()> {
             ));
         }
         let msg = resp.text().await.unwrap_or_default();
-        Err(anyhow!(
-            "Google Cloud STT HTTP {status}: {}",
-            &msg[..msg.len().min(200)]
-        ))
+        let preview: String = msg.chars().take(200).collect();
+        Err(anyhow!("Google Cloud STT HTTP {status}: {preview}"))
     }
 }
 
@@ -599,20 +597,18 @@ pub async fn start_google_grpc_stream(
             let session_start = Instant::now();
             let opened = open_grpc_stream(&api_key, &source_lang, &target_lang, &boost_phrases).await;
             let (mut send_stream, resp_fut, conn_task) = match opened {
-                Ok(v) => {
-                    consecutive_errs = 0;
-                    v
-                }
+                Ok(v) => v,
                 Err(e) => {
                     consecutive_errs += 1;
                     tracing::warn!("Google gRPC connect failed (#{consecutive_errs}): {e}");
-                    if consecutive_errs >= 3 {
+                    if consecutive_errs >= 5 {
                         let _ = ev_tx.send(GoogleStreamEvent::Error(format!(
-                            "Mất kết nối Google STT Streaming: {e}"
+                            "Mất kết nối Google STT Streaming sau 5 lần thử: {e}"
                         )));
                         break;
                     }
-                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    let backoff_ms = (600u64 << (consecutive_errs - 1).min(4)).min(5000);
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                     continue;
                 }
             };
@@ -620,6 +616,10 @@ pub async fn start_google_grpc_stream(
             let ev_rx_tx = ev_tx.clone();
             let sl_rx = source_lang.clone();
             let stop_rx = stop_bg.clone();
+            let recv_healthy = Arc::new(AtomicBool::new(false));
+            let recv_healthy_rx = recv_healthy.clone();
+            let recv_errored = Arc::new(AtomicBool::new(false));
+            let recv_errored_rx = recv_errored.clone();
             // Track actual last-audio-packet-sent timestamp so `asr_ms` reports true gRPC roundtrip
             // latency (~120–350ms) instead of total utterance age (which previously clamped at 9999ms!)
             let last_audio_sent = Arc::new(std::sync::Mutex::new(Instant::now()));
@@ -633,10 +633,12 @@ pub async fn start_google_grpc_stream(
                     Ok(r) => r,
                     Err(e) => {
                         tracing::debug!("Google gRPC response future ended: {e}");
+                        recv_errored_rx.store(true, Ordering::Relaxed);
                         return;
                     }
                 };
                 if resp.status() != http::StatusCode::OK {
+                    recv_errored_rx.store(true, Ordering::Relaxed);
                     let _ = ev_rx_tx.send(GoogleStreamEvent::Error(format!(
                         "Google STT gRPC HTTP {}",
                         resp.status()
@@ -655,6 +657,7 @@ pub async fn start_google_grpc_stream(
                         Ok(c) => c,
                         Err(e) => {
                             tracing::debug!("Google gRPC body chunk err: {e}");
+                            recv_errored_rx.store(true, Ordering::Relaxed);
                             break;
                         }
                     };
@@ -674,6 +677,7 @@ pub async fn start_google_grpc_stream(
                         if parsed.error_code != 0 {
                             // Code 11 = OutOfRange (305s stream limit) -> normal reconnect!
                             if parsed.error_code != 11 {
+                                recv_errored_rx.store(true, Ordering::Relaxed);
                                 tracing::warn!(
                                     "Google gRPC status {}: {}",
                                     parsed.error_code,
@@ -682,6 +686,7 @@ pub async fn start_google_grpc_stream(
                             }
                             return;
                         }
+                        recv_healthy_rx.store(true, Ordering::Relaxed);
                         if parsed.results.is_empty() {
                             continue;
                         }
@@ -838,6 +843,19 @@ pub async fn start_google_grpc_stream(
 
             if channel_closed || stop_bg.load(Ordering::Relaxed) {
                 break;
+            }
+            if recv_healthy.load(Ordering::Relaxed) || session_start.elapsed() >= Duration::from_secs(5) {
+                consecutive_errs = 0;
+            } else if recv_errored.load(Ordering::Relaxed) {
+                consecutive_errs += 1;
+                if consecutive_errs >= 5 {
+                    let _ = ev_tx.send(GoogleStreamEvent::Error(
+                        "Google STT dừng kết nối lại sau 5 lỗi liên tiếp".to_string(),
+                    ));
+                    break;
+                }
+                let backoff_ms = (600u64 << (consecutive_errs - 1).min(4)).min(5000);
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
             }
         }
     });

@@ -1,5 +1,5 @@
 use crate::config::find_lang;
-use crate::mt_local::MetalMtEngine;
+use crate::mt_local::{MetalMtEngine, MtPriority};
 use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -112,8 +112,8 @@ const DOMAIN_RULES: &[DomainRule] = &[
             ("chiếu sáng tự nhiên", "daylighting"),
             ("mô hình thông tin công trình", "Building Information Modeling (BIM)"),
             ("đồ án tốt nghiệp", "graduation capstone project"),
-            ("đại học kiến trúc đà nẵng", "Da Nang University of Architecture"),
-            ("bim", "BIM"),
+            ("Đại học Kiến trúc Đà Nẵng", "Da Nang University of Architecture"),
+            ("BIM", "BIM"),
         ],
     },
     DomainRule {
@@ -278,7 +278,7 @@ const DOMAIN_RULES: &[DomainRule] = &[
             ("kinh tế vĩ mô", "macroeconomics"),
             ("kinh tế tuần hoàn", "circular economy"),
             ("tăng trưởng bền vững", "sustainable growth"),
-            ("esg", "ESG"),
+            ("ESG", "ESG"),
         ],
     },
     DomainRule {
@@ -309,7 +309,7 @@ const DOMAIN_RULES: &[DomainRule] = &[
             ("lưu lượng dòng chảy", "volumetric flow rate"),
             ("xử lý nước thải", "wastewater treatment"),
             ("hiệu suất năng lượng", "energy efficiency"),
-            ("net zero", "Net Zero"),
+            ("Net Zero", "Net Zero"),
         ],
     },
     DomainRule {
@@ -347,6 +347,282 @@ const DOMAIN_RULES: &[DomainRule] = &[
             ("hội nghị khoa học quốc tế", "International Scientific Conference"),
             ("hội thảo khoa học quốc tế", "International Scientific Symposium"),
         ],
+    },
+];
+
+/// Curated 6-language bidirectional university & conference terminology table
+/// for Da Nang University of Architecture (VI, EN, ZH, FR, JA, KO).
+struct MultiLangTerm {
+    vi: &'static str,
+    en: &'static str,
+    zh: &'static str,
+    fr: &'static str,
+    ja: &'static str,
+    ko: &'static str,
+}
+
+impl MultiLangTerm {
+    fn for_lang(&self, code: &str) -> Option<&'static str> {
+        match code {
+            "vie_Latn" => Some(self.vi),
+            "eng_Latn" => Some(self.en),
+            "zho_Hans" | "zho_Hant" => Some(self.zh),
+            "fra_Latn" => Some(self.fr),
+            "jpn_Jpan" => Some(self.ja),
+            "kor_Hang" => Some(self.ko),
+            _ => None,
+        }
+    }
+}
+
+const MULTILINGUAL_CONFERENCE_TERMS: &[MultiLangTerm] = &[
+    MultiLangTerm {
+        vi: "Đại học Kiến trúc Đà Nẵng",
+        en: "Da Nang University of Architecture",
+        zh: "岘港建筑大学",
+        fr: "Université d'Architecture de Da Nang",
+        ja: "ダナン建築大学",
+        ko: "다낭건축대학교",
+    },
+    MultiLangTerm {
+        vi: "hội nghị khoa học quốc tế",
+        en: "International Scientific Conference",
+        zh: "国际科学会议",
+        fr: "Conférence scientifique internationale",
+        ja: "国際学術会議",
+        ko: "국제학술회의",
+    },
+    MultiLangTerm {
+        vi: "hội thảo khoa học quốc tế",
+        en: "International Scientific Symposium",
+        zh: "国际学术研讨会",
+        fr: "Colloque scientifique international",
+        ja: "国際学術シンポジウム",
+        ko: "국제학술심포지엄",
+    },
+    MultiLangTerm {
+        vi: "hội nghị quốc tế",
+        en: "international conference",
+        zh: "国际会议",
+        fr: "conférence internationale",
+        ja: "国際会議",
+        ko: "국제회의",
+    },
+    MultiLangTerm {
+        vi: "kính thưa quý vị đại biểu",
+        en: "distinguished delegates",
+        zh: "各位尊敬的代表",
+        fr: "Mesdames et Messieurs les délégués",
+        ja: "ご出席の皆様",
+        ko: "존경하는 내빈 여러분",
+    },
+    MultiLangTerm {
+        vi: "ban tổ chức",
+        en: "Organizing Committee",
+        zh: "组委会",
+        fr: "Comité d'organisation",
+        ja: "実行委員会",
+        ko: "조직위원회",
+    },
+    MultiLangTerm {
+        vi: "hợp tác quốc tế",
+        en: "international cooperation",
+        zh: "国际合作",
+        fr: "coopération internationale",
+        ja: "国際協力",
+        ko: "국제 협력",
+    },
+    MultiLangTerm {
+        vi: "biên bản ghi nhớ",
+        en: "Memorandum of Understanding (MOU)",
+        zh: "谅解备忘录",
+        fr: "protocole d'accord",
+        ja: "覚書 (MOU)",
+        ko: "양해각서 (MOU)",
+    },
+    MultiLangTerm {
+        vi: "trao đổi sinh viên",
+        en: "student exchange",
+        zh: "学生交流",
+        fr: "échange universitaire",
+        ja: "学生交換",
+        ko: "교환학생",
+    },
+    MultiLangTerm {
+        vi: "đồ án tốt nghiệp",
+        en: "graduation capstone project",
+        zh: "毕业设计",
+        fr: "projet de fin d'études",
+        ja: "卒業設計",
+        ko: "졸업설계",
+    },
+    MultiLangTerm {
+        vi: "quy hoạch đô thị",
+        en: "urban planning",
+        zh: "城市规划",
+        fr: "urbanisme",
+        ja: "都市計画",
+        ko: "도시계획",
+    },
+    MultiLangTerm {
+        vi: "kiến trúc bền vững",
+        en: "sustainable architecture",
+        zh: "可持续建筑",
+        fr: "architecture durable",
+        ja: "持続可能な建築",
+        ko: "지속가능한 건축",
+    },
+    MultiLangTerm {
+        vi: "di sản kiến trúc",
+        en: "architectural heritage",
+        zh: "建筑遗产",
+        fr: "patrimoine architectural",
+        ja: "建築遺産",
+        ko: "건축유산",
+    },
+    MultiLangTerm {
+        vi: "mật độ xây dựng",
+        en: "building coverage ratio (BCR)",
+        zh: "建筑密度",
+        fr: "coefficient d'emprise au sol",
+        ja: "建ぺい率",
+        ko: "건폐율",
+    },
+    MultiLangTerm {
+        vi: "hệ số sử dụng đất",
+        en: "Floor Area Ratio (FAR)",
+        zh: "容积率",
+        fr: "coefficient d'occupation des sols (COS)",
+        ja: "容積率",
+        ko: "용적률",
+    },
+    MultiLangTerm {
+        vi: "thông gió đối lưu chéo",
+        en: "cross-ventilation",
+        zh: "穿堂风自然通风",
+        fr: "ventilation transversale",
+        ja: "通風換気",
+        ko: "교차 환기",
+    },
+    MultiLangTerm {
+        vi: "mặt bằng công năng",
+        en: "functional floor plan",
+        zh: "功能平面图",
+        fr: "plan fonctionnel",
+        ja: "機能平面図",
+        ko: "기능 평면도",
+    },
+    MultiLangTerm {
+        vi: "vi khí hậu đô thị",
+        en: "urban microclimate",
+        zh: "城市微气候",
+        fr: "microclimat urbain",
+        ja: "都市微気候",
+        ko: "도시 미기후",
+    },
+    MultiLangTerm {
+        vi: "đô thị thông minh",
+        en: "smart city",
+        zh: "智慧城市",
+        fr: "ville intelligente",
+        ja: "スマートシティ",
+        ko: "스마트 시티",
+    },
+    MultiLangTerm {
+        vi: "bê tông cốt thép",
+        en: "reinforced concrete",
+        zh: "钢筋混凝土",
+        fr: "béton armé",
+        ja: "鉄筋コンクリート",
+        ko: "철근콘크리트",
+    },
+    MultiLangTerm {
+        vi: "phân tích phần tử hữu hạn",
+        en: "finite element analysis (FEA)",
+        zh: "有限元分析",
+        fr: "analyse par éléments finis",
+        ja: "有限要素解析",
+        ko: "유한요소해석",
+    },
+    MultiLangTerm {
+        vi: "trí tuệ nhân tạo",
+        en: "artificial intelligence (AI)",
+        zh: "人工智能",
+        fr: "intelligence artificielle (IA)",
+        ja: "人工知能",
+        ko: "인공지능",
+    },
+    MultiLangTerm {
+        vi: "chuyển đổi số",
+        en: "digital transformation",
+        zh: "数字化转型",
+        fr: "transformation numérique",
+        ja: "デジタルトランスフォーメーション",
+        ko: "디지털 전환",
+    },
+    MultiLangTerm {
+        vi: "mô hình ngôn ngữ lớn",
+        en: "large language model (LLM)",
+        zh: "大语言模型",
+        fr: "grand modèle de langage",
+        ja: "大規模言語モデル",
+        ko: "대규모 언어 모델",
+    },
+    MultiLangTerm {
+        vi: "tổng quan tài liệu",
+        en: "literature review",
+        zh: "文献综述",
+        fr: "revue de littérature",
+        ja: "文献レビュー",
+        ko: "문헌 고찰",
+    },
+    MultiLangTerm {
+        vi: "phương pháp nghiên cứu",
+        en: "research methodology",
+        zh: "研究方法",
+        fr: "méthodologie de recherche",
+        ja: "研究手法",
+        ko: "연구 방법론",
+    },
+    MultiLangTerm {
+        vi: "biến đổi khí hậu",
+        en: "climate change",
+        zh: "气候变化",
+        fr: "changement climatique",
+        ja: "気候変動",
+        ko: "기후변화",
+    },
+    MultiLangTerm {
+        vi: "phát triển bền vững",
+        en: "sustainable development",
+        zh: "可持续发展",
+        fr: "développement durable",
+        ja: "持続可能な開発",
+        ko: "지속가능한 발전",
+    },
+    MultiLangTerm {
+        vi: "thiết kế kháng chấn",
+        en: "seismic design",
+        zh: "抗震设计",
+        fr: "conception parasismique",
+        ja: "耐震設計",
+        ko: "내진 설계",
+    },
+    MultiLangTerm {
+        vi: "quy hoạch đô thị thích ứng",
+        en: "resilient urban planning",
+        zh: "韧性城市规划",
+        fr: "urbanisme résilient",
+        ja: "レジリエントな都市計画",
+        ko: "회복탄력적 도시계획",
+    },
+    MultiLangTerm {
+        vi: "dầm bê tông cốt thép",
+        en: "reinforced concrete beam",
+        zh: "钢筋混凝土梁",
+        fr: "poutre en béton armé",
+        ja: "鉄筋コンクリート梁",
+        ko: "철근콘크리트 보",
     },
 ];
 
@@ -438,34 +714,162 @@ const PHONETIC_REPAIRS: &[PhoneticRepairRule] = &[
         context_triggers: &["nhiệt", "đô thị", "kiến trúc", "mô phỏng", "gió"],
     },
     PhoneticRepairRule {
+        wrong: "thiết kế kháng cho",
+        right: "thiết kế kháng chấn cho",
+        domains: &["structural_civil", "architecture_urban"],
+        context_triggers: &["công trình", "cao tầng", "động đất", "kết cấu", "kiến trúc"],
+    },
+    PhoneticRepairRule {
+        wrong: "kính hội thảo",
+        right: "kính chúc hội thảo",
+        domains: &["academic_research", "architecture_urban"],
+        context_triggers: &["cảm ơn", "ban tổ chức", "thành công", "quốc tế", "tốt đẹp"],
+    },
+    PhoneticRepairRule {
         wrong: "dongong",
         right: "Da Nang",
         domains: &["architecture_urban", "structural_civil", "ai_computing", "academic_research"],
         context_triggers: &["conference", "architecture", "university", "vietnam", "artificial intelligence", "hội nghị", "kiến trúc"],
     },
+    PhoneticRepairRule {
+        wrong: "cắt cớ",
+        right: "cắc cớ",
+        domains: &["general", "academic_research", "economics_law", "ai_computing", "architecture_urban"],
+        context_triggers: &["câu hỏi", "hỏi", "những câu", "trình bày", "thuyết trình", "khán giả", "báo cáo"],
+    },
+    PhoneticRepairRule {
+        wrong: "lỗ hỏng",
+        right: "lỗ hổng",
+        domains: &["general", "ai_computing", "economics_law", "structural_civil", "architecture_urban"],
+        context_triggers: &["quản lý", "sản phẩm", "hệ thống", "bảo mật", "góp ý", "vấn đề"],
+    },
+    PhoneticRepairRule {
+        wrong: "vinhom",
+        right: "Vinhomes",
+        domains: &["general", "architecture_urban", "economics_law"],
+        context_triggers: &["khách hàng", "vingroup", "bất động sản", "dự án", "đô thị", "sản phẩm"],
+    },
 ];
 
+// Note: "AI" is handled contextually in `normalize_vi_caps` so Vietnamese pronoun "ai" ("who":
+// "yêu ai", "không ai", "hỏi ai") is NEVER mis-capitalized into "AI" (Artificial Intelligence)!
 const PRESERVE_ACRONYMS: &[&str] = &[
-    "ADR", "AI", "AMR", "ANOVA", "API", "ASR", "BCR", "BIM", "CFD", "CNN", "CPU",
+    "ADR", "AMR", "ANOVA", "API", "ASR", "BCR", "BIM", "CFD", "CNN", "CPU",
     "DAU", "DNA", "ESG", "FAR", "FEA", "FEM", "GDP", "GHG", "GPU", "GPT", "HVAC",
     "HTTP", "HTTPS", "IP", "IRR", "IT", "LCA", "LED", "LLM", "MT", "NLP", "NPV",
     "OBS", "ONNX", "PDF", "PV", "QR", "RAG", "RAM", "RCT", "RNA", "RTF", "SI",
     "SQL", "STT", "TOD", "TTS", "UHI", "URL", "VAD", "VTV", "WS",
 ];
 
+const VI_AI_PRONOUN_PREV: &[&str] = &[
+    "yêu", "hỏi", "gặp", "nhờ", "của", "cho", "với", "về", "không", "chẳng", "chả",
+    "mọi", "bất", "có", "một", "biết", "nghe", "tin", "xem", "gọi", "nhớ", "ghét",
+    "sợ", "bảo", "khuyên", "thấy", "tìm", "cần", "chọn", "lấy", "cưới", "đợi", "chờ",
+    "làm", "nói", "đến", "từ", "vì", "bởi", "như", "là", "nếu", "khi",
+];
+
+const VI_AI_PRONOUN_NEXT: &[&str] = &[
+    "cũng", "đó", "đấy", "nào", "nấy", "ngờ", "biết", "lại", "mà", "thì", "đâu", "hết",
+    "ơi", "nhỉ", "nhé", "vậy", "thế", "kia", "này",
+];
+
+const VI_AI_TECH_CONTEXT: &[&str] = &[
+    "trí tuệ", "công nghệ", "mô hình", "máy tính", "thuật toán", "dữ liệu", "lập trình",
+    "phần mềm", "ứng dụng", "tự động", "robot", "gpu", "cpu", "llm", "gpt", "chatgpt",
+    "gemini", "claude", "hội nghị", "kỷ nguyên", "thời đại", "agent", "chuyển đổi số",
+    "học sâu", "học máy", "đào tạo", "tạo sinh", "trợ lý", "hệ thống", "kỹ thuật số",
+    "mạng nơ", "công cụ",
+];
+
 const PROPER_CASE_WORDS: &[(&str, &str)] = &[
+    ("đại học kiến trúc đà nẵng", "Đại học Kiến trúc Đà Nẵng"),
+    ("tp. hồ chí minh", "TP. Hồ Chí Minh"),
+    ("hồ chí minh", "Hồ Chí Minh"),
     ("việt nam", "Việt Nam"),
     ("đà nẵng", "Đà Nẵng"),
     ("hà nội", "Hà Nội"),
-    ("đại học kiến trúc đà nẵng", "Đại học Kiến trúc Đà Nẵng"),
+    ("trung quốc", "Trung Quốc"),
+    ("nhật bản", "Nhật Bản"),
+    ("hàn quốc", "Hàn Quốc"),
+    ("đài loan", "Đài Loan"),
+    ("thái lan", "Thái Lan"),
+    ("singapore", "Singapore"),
+    ("hoa kỳ", "Hoa Kỳ"),
+    ("châu âu", "Châu Âu"),
+    ("đông nam á", "Đông Nam Á"),
+    ("nước pháp", "nước Pháp"),
+    ("tiếng pháp", "tiếng Pháp"),
+    ("người pháp", "người Pháp"),
+    ("từ pháp", "từ Pháp"),
+    ("nước anh", "nước Anh"),
+    ("tiếng anh", "tiếng Anh"),
+    ("người anh", "người Anh"),
+    ("từ anh", "từ Anh"),
+    ("tiếng nhật", "tiếng Nhật"),
+    ("tiếng hàn", "tiếng Hàn"),
+    ("tiếng trung", "tiếng Trung"),
+    ("tiếng việt", "tiếng Việt"),
     ("apple silicon", "Apple Silicon"),
     ("apple metal", "Apple Metal"),
+    ("chatgpt", "ChatGPT"),
+    ("vinhomes", "Vinhomes"),
+    ("vingroup", "Vingroup"),
+    ("youtube", "YouTube"),
+    ("codex", "Codex"),
+    ("revit", "Revit"),
+    ("autocad", "AutoCAD"),
+    ("sketchup", "SketchUp"),
     ("gemini", "Gemini"),
     ("claude", "Claude"),
     ("python", "Python"),
     ("rust", "Rust"),
     ("net zero", "Net Zero"),
 ];
+
+/// Disambiguate `"Pháp"` / `"Anh"` inside unpunctuated ASR country lists (e.g. `"từ Anh Trung Quốc pháp Nhật Bản và Hàn Quốc"`)
+/// and insert clean commas between adjacent country names so MT translates all 5 partner nations accurately!
+fn format_vi_country_lists(input: &str) -> String {
+    let mut s = input.to_string();
+    let has_neighbor_country = ["Trung Quốc", "Nhật Bản", "Hàn Quốc", "Việt Nam", "Hoa Kỳ", "Singapore", "Thái Lan", "nước Anh", "từ Anh"]
+        .iter()
+        .any(|c| s.contains(c));
+    if has_neighbor_country {
+        // Capitalize standalone "pháp" only when adjacent to another country (never inside "giải pháp"/"phương pháp")
+        for (pat, rep) in [
+            ("Trung Quốc pháp ", "Trung Quốc, Pháp "),
+            ("Trung Quốc pháp", "Trung Quốc, Pháp"),
+            ("Nhật Bản pháp ", "Nhật Bản, Pháp "),
+            ("Hàn Quốc pháp ", "Hàn Quốc, Pháp "),
+            ("Anh pháp ", "Anh, Pháp "),
+            (" pháp Nhật Bản", " Pháp, Nhật Bản"),
+            (" pháp Hàn Quốc", " Pháp, Hàn Quốc"),
+            (" pháp Trung Quốc", " Pháp, Trung Quốc"),
+            (" pháp và ", " Pháp và "),
+        ] {
+            if s.contains(pat) {
+                s = s.replace(pat, rep);
+            }
+        }
+        // Insert commas between directly adjacent country names emitted without punctuation by Zipformer ASR
+        let countries = [
+            "Anh", "Trung Quốc", "Pháp", "Nhật Bản", "Hàn Quốc", "Việt Nam",
+            "Đức", "Hoa Kỳ", "Singapore", "Thái Lan", "Đài Loan",
+        ];
+        for &c1 in &countries {
+            for &c2 in &countries {
+                if c1 == c2 {
+                    continue;
+                }
+                let joined = format!("{c1} {c2}");
+                if s.contains(&joined) {
+                    let comma = format!("{c1}, {c2}");
+                    s = s.replace(&joined, &comma);
+                }
+            }
+        }
+    }
+    s
+}
 
 pub fn list_academic_domains() -> Vec<serde_json::Value> {
     let mut out = vec![serde_json::json!({
@@ -498,13 +902,49 @@ pub fn normalize_vi_caps(text: &str) -> String {
         return trimmed.to_string();
     }
 
-    let lowered_words: Vec<String> = trimmed
-        .split_whitespace()
-        .map(|w| {
+    let raw_words: Vec<&str> = trimmed.split_whitespace().collect();
+    let lower_joined = trimmed.to_lowercase();
+    let has_tech_ai_ctx = VI_AI_TECH_CONTEXT
+        .iter()
+        .any(|k| lower_joined.contains(k));
+    let lowered_words: Vec<String> = raw_words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
             let core: String = w.chars().filter(|c| c.is_alphanumeric()).collect();
             let core_up = core.to_uppercase();
             if PRESERVE_ACRONYMS.contains(&core_up.as_str()) {
                 w.to_uppercase()
+            } else if core_up == "AI" {
+                let prev_low = if i > 0 {
+                    raw_words[i - 1]
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase()
+                } else {
+                    String::new()
+                };
+                let next_low = if i + 1 < raw_words.len() {
+                    raw_words[i + 1]
+                        .trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase()
+                } else {
+                    String::new()
+                };
+                let looks_like_pronoun = VI_AI_PRONOUN_PREV.contains(&prev_low.as_str())
+                    || VI_AI_PRONOUN_NEXT.contains(&next_low.as_str());
+                let direct_tech_neighbor = matches!(
+                    prev_low.as_str(),
+                    "công" | "nghệ" | "thời" | "đại" | "kỷ" | "nguyên" | "mô" | "hình"
+                        | "công cụ" | "trợ" | "lý" | "hội" | "nghị" | "ứng" | "dụng" | "bởi"
+                ) || matches!(
+                    next_low.as_str(),
+                    "và" | "tạo" | "đang" | "giúp" | "trong" | "cho" | "tại"
+                );
+                if has_tech_ai_ctx && !looks_like_pronoun && (direct_tech_neighbor || i > 0) {
+                    w.to_uppercase()
+                } else {
+                    w.to_lowercase()
+                }
             } else {
                 w.to_lowercase()
             }
@@ -515,6 +955,7 @@ pub fn normalize_vi_caps(text: &str) -> String {
     for (needle, replacement) in PROPER_CASE_WORDS {
         s = replace_case_insensitive_whole(&s, needle, replacement);
     }
+    s = format_vi_country_lists(&s);
 
     let mut chars = s.chars();
     if let Some(first) = chars.next() {
@@ -527,6 +968,216 @@ pub fn normalize_vi_caps(text: &str) -> String {
     } else {
         s
     }
+}
+
+const VI_STUTTER_DEDUP_WORDS: &[&str] = &[
+    "cái", "những", "các", "sự", "đã", "đang", "sẽ", "là", "thì", "mà", "và", "hoặc",
+    "của", "cho", "với", "về", "đến", "tới", "trong", "trên", "dưới", "bởi", "vì", "nếu",
+    "khi", "nhưng", "tuy", "nên", "để", "bằng", "bị", "được", "phải", "cần", "có", "không",
+    "chưa", "cũng", "rất", "quá", "này", "đó", "đấy", "kia", "ấy", "mình", "tôi", "ta",
+    "họ", "chúng", "bạn", "mọi", "một", "nói", "làm", "hỏi", "xem", "biết", "thấy", "nghĩ",
+    "muốn", "dùng", "như", "theo", "qua", "lại", "thôi", "rồi", "xong",
+];
+
+const EN_STUTTER_DEDUP_WORDS: &[&str] = &[
+    "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "and", "or", "but",
+    "that", "this", "is", "are", "was", "were", "be", "been", "have", "has", "had",
+    "do", "does", "did", "i", "we", "you", "they", "he", "she", "it", "my", "our", "your",
+    "so", "just", "very", "really",
+];
+
+const VI_FILLER_A_AFTER_PREV: &[&str] = &[
+    "xong", "đó", "đấy", "này", "vậy", "thế", "tác", "nói", "bày", "cáo", "hỏi", "nghe",
+    "làm", "rồi", "đây", "kia", "mình", "họ", "nữa", "luôn", "thôi",
+];
+
+const VI_FILLER_A_BEFORE_NEXT: &[&str] = &[
+    "thì", "là", "mà", "nên", "thậm", "hoặc", "nhưng", "rồi", "nhá", "nhé", "đó", "đấy",
+    "này", "vậy", "tức", "mình", "họ", "chúng", "các", "người", "cũng", "sẽ", "đã", "không",
+];
+
+const VI_ASIA_PREV: &[&str] = &["châu", "nam", "đông", "tây", "bắc", "trung"];
+
+/// High-precision spoken disfluency & conference ASR cleaner (Tongyi Tingwu style).
+/// Removes pure hesitation fillers ("ờ", "ừm", mid-clause colloquial "á"), collapses spoken
+/// stutters ("đã đã" -> "đã", "những cái câu những câu" -> "những câu", 2-word stutters),
+/// and repairs common conference brand/homophone errors BEFORE sending to Hy-MT3.
+/// Preserves genuine Vietnamese reduplicatives ("từ từ", "dần dần", "ngày ngày", "Châu Á").
+pub fn clean_spoken_for_mt(text: &str, src_lang: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let mut s = trimmed.to_string();
+    // 1. Safe high-precision conference ASR brand & homophone repairs
+    for (wrong, right) in [
+        ("cha gbt", "ChatGPT"),
+        ("chat gbt", "ChatGPT"),
+        ("chát gbt", "ChatGPT"),
+        ("chat gpt", "ChatGPT"),
+        ("chát gpt", "ChatGPT"),
+        ("chatg", "ChatGPT"),
+        ("vin homes", "Vinhomes"),
+        ("vin home", "Vinhomes"),
+        ("vinhom", "Vinhomes"),
+        ("vin group", "Vingroup"),
+        ("vingroup", "Vingroup"),
+        ("cắt cớ", "cắc cớ"),
+        ("lỗ hỏng", "lỗ hổng"),
+    ] {
+        s = replace_case_insensitive_whole(&s, wrong, right);
+    }
+
+    let is_vi = src_lang == "vie_Latn" || src_lang == "auto";
+    let is_en = src_lang == "eng_Latn";
+
+    let raw_tokens: Vec<&str> = s.split_whitespace().collect();
+    if raw_tokens.len() < 2 {
+        return s;
+    }
+
+    let core_lower = |tok: &str| -> String {
+        tok.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let ends_punct = |tok: &str| -> bool {
+        tok.chars()
+            .last()
+            .map(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
+            .unwrap_or(false)
+    };
+
+    // 2. Strip pure hesitation fillers & mid-clause colloquial Vietnamese "á"
+    let mut filtered: Vec<String> = Vec::with_capacity(raw_tokens.len());
+    for i in 0..raw_tokens.len() {
+        let tok = raw_tokens[i];
+        let low = core_lower(tok);
+        if is_vi {
+            if matches!(low.as_str(), "ờ" | "ờm" | "ừm" | "ưm" | "ơ" | "ờ" | "ừm") {
+                continue;
+            }
+            // Strip colloquial filler particle "á" (strictly lowercase, never "Châu Á" / "Đông Nam Á" / "Á quân")
+            if tok == "á" && i > 0 && i + 1 < raw_tokens.len() {
+                let prev_low = core_lower(raw_tokens[i - 1]);
+                let next_low = core_lower(raw_tokens[i + 1]);
+                let is_geo_asia = VI_ASIA_PREV.contains(&prev_low.as_str())
+                    || matches!(next_low.as_str(), "quân" | "hậu" | "đông" | "âu");
+                if !is_geo_asia
+                    && (VI_FILLER_A_AFTER_PREV.contains(&prev_low.as_str())
+                        || VI_FILLER_A_BEFORE_NEXT.contains(&next_low.as_str()))
+                {
+                    continue;
+                }
+            }
+        } else if is_en
+            && matches!(low.as_str(), "uh" | "um" | "uhm" | "erm" | "hmm" | "umm")
+        {
+            continue;
+        }
+        filtered.push(tok.to_string());
+    }
+
+    if filtered.is_empty() {
+        return s;
+    }
+
+    // 3. Collapse Vietnamese classifier self-repair stutter:
+    //    "những cái câu những câu" -> "những câu", "các cái bước các bước" -> "các bước"
+    let mut stage3: Vec<String> = Vec::with_capacity(filtered.len());
+    let mut i = 0usize;
+    while i < filtered.len() {
+        if is_vi && i + 4 < filtered.len() {
+            let w0 = core_lower(&filtered[i]);
+            let w1 = core_lower(&filtered[i + 1]);
+            let w2 = core_lower(&filtered[i + 2]);
+            let w3 = core_lower(&filtered[i + 3]);
+            let w4 = core_lower(&filtered[i + 4]);
+            if matches!(w0.as_str(), "những" | "các" | "một")
+                && w1 == "cái"
+                && w3 == w0
+                && w4 == w2
+                && !w2.is_empty()
+                && !ends_punct(&filtered[i + 2])
+            {
+                stage3.push(filtered[i].clone());
+                stage3.push(filtered[i + 4].clone());
+                i += 5;
+                continue;
+            }
+        }
+        stage3.push(filtered[i].clone());
+        i += 1;
+    }
+
+    // 4. Collapse 1-word stutters (only on safe function/auxiliary words — preserves "từ từ", "ngày ngày", etc.)
+    let mut stage4: Vec<String> = Vec::with_capacity(stage3.len());
+    for tok in stage3 {
+        if let Some(prev) = stage4.last() {
+            let p_low = core_lower(prev);
+            let c_low = core_lower(&tok);
+            let allowed = if is_vi {
+                VI_STUTTER_DEDUP_WORDS.contains(&c_low.as_str())
+            } else if is_en {
+                EN_STUTTER_DEDUP_WORDS.contains(&c_low.as_str())
+            } else {
+                false
+            };
+            if allowed && p_low == c_low && !ends_punct(prev) {
+                continue;
+            }
+        }
+        stage4.push(tok);
+    }
+
+    // 5. Collapse adjacent exact 2-word stutters: "những câu những câu" -> "những câu", "bởi vì bởi vì" -> "bởi vì"
+    let mut stage5: Vec<String> = Vec::with_capacity(stage4.len());
+    let mut j = 0usize;
+    while j < stage4.len() {
+        if j + 3 < stage4.len() {
+            let a0 = core_lower(&stage4[j]);
+            let a1 = core_lower(&stage4[j + 1]);
+            let b0 = core_lower(&stage4[j + 2]);
+            let b1 = core_lower(&stage4[j + 3]);
+            if !a0.is_empty()
+                && !a1.is_empty()
+                && a0 != a1
+                && a0 == b0
+                && a1 == b1
+                && !ends_punct(&stage4[j])
+                && !ends_punct(&stage4[j + 1])
+            {
+                stage5.push(stage4[j].clone());
+                stage5.push(stage4[j + 1].clone());
+                j += 4;
+                continue;
+            }
+        }
+        stage5.push(stage4[j].clone());
+        j += 1;
+    }
+
+    let joined = stage5.join(" ");
+    // Restore leading capitalization if original started uppercase and leading filler was removed
+    let orig_starts_upper = trimmed
+        .chars()
+        .next()
+        .map(|c| c.is_uppercase())
+        .unwrap_or(false);
+    if orig_starts_upper {
+        let mut chars = joined.chars();
+        if let Some(first) = chars.next() {
+            if first.is_lowercase() {
+                let mut out = String::with_capacity(joined.len() + 4);
+                for c in first.to_uppercase() {
+                    out.push(c);
+                }
+                out.push_str(chars.as_str());
+                return out;
+            }
+        }
+    }
+    joined
 }
 
 fn replace_case_insensitive_whole(text: &str, needle_lower: &str, replacement: &str) -> String {
@@ -616,8 +1267,9 @@ impl SessionBrain {
                 }
             }
             for &(vi_term, en_term) in rule.terms {
+                let vi_low = vi_term.to_lowercase();
                 let en_core = strip_parenthetical(en_term).to_lowercase();
-                let matched_vi = contains_whole(&low, vi_term);
+                let matched_vi = contains_whole(&low, &vi_low);
                 let matched_en = en_core.len() >= 4 && contains_whole(&low, &en_core);
                 if matched_vi || matched_en {
                     hits += 2; // Direct specialized academic term match weighs strongly!
@@ -699,6 +1351,29 @@ impl SessionBrain {
         }
         self.auto_terms.push((s.to_string(), t.to_string()));
         true
+    }
+
+    /// Merge results from a detached Pass-2 snapshot back into the live SessionBrain
+    /// so `brain.lock()` is NEVER held across `.await` network/LLM calls!
+    pub fn merge_refine_outcome(&mut self, outcome: &RefineOutcome, source_observed: &str) {
+        self.observe_utterance(source_observed);
+        if self.domain_override == "auto"
+            && !outcome.detected_domain.trim().is_empty()
+            && !outcome.detected_domain.starts_with("Tự động nhận diện")
+        {
+            self.detected_domain = outcome.detected_domain.clone();
+        }
+        if !outcome.running_topic.trim().is_empty() {
+            self.running_topic = outcome.running_topic.clone();
+        }
+        for (s, t) in &outcome.new_terms {
+            self.upsert_term(s, t);
+        }
+        if outcome.changed {
+            self.total_refined += 1;
+            self.total_phonetic_fixes += outcome.phonetic_fixes.len();
+            self.total_terms_applied += outcome.applied_terms.len();
+        }
     }
 
     pub fn domain_prompt_hint(&self, src_lang: &str, tgt_lang: &str) -> String {
@@ -828,6 +1503,33 @@ impl SessionBrain {
             }
         }
 
+        // 1.5. Curated 6-language bidirectional university & conference glossary (VI <-> EN/ZH/FR/JA/KO)
+        let mut covered_sources: Vec<String> = Vec::new();
+        for mt in MULTILINGUAL_CONFERENCE_TERMS {
+            let (Some(src_raw), Some(tgt_raw)) = (mt.for_lang(src_lang), mt.for_lang(tgt_lang)) else {
+                continue;
+            };
+            if src_lang == tgt_lang {
+                continue;
+            }
+            let src_core = strip_parenthetical(src_raw);
+            let src_low = src_core.to_lowercase();
+            let is_cjk = src_low.chars().any(|c| {
+                ('\u{4E00}'..='\u{9FFF}').contains(&c)
+                    || ('\u{3040}'..='\u{30FF}').contains(&c)
+                    || ('\u{AC00}'..='\u{D7AF}').contains(&c)
+            });
+            let matched = if is_cjk {
+                !src_low.is_empty() && low.contains(&src_low)
+            } else {
+                src_low.len() >= 3 && contains_whole(&low, &src_low)
+            };
+            if matched && !covered_sources.iter().any(|c| c.contains(&src_low)) {
+                covered_sources.push(src_low);
+                candidates.push((src_core, tgt_raw.to_string()));
+            }
+        }
+
         // 2. Specialized academic lexicon across all 7 disciplines (longest phrases first to avoid partial overlap)
         let mut all_pairs: Vec<(&str, &str)> = Vec::new();
         for rule in DOMAIN_RULES {
@@ -842,8 +1544,8 @@ impl SessionBrain {
             all_pairs.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
         }
 
-        let mut covered_sources: Vec<String> = Vec::new();
         for (vi_term, en_term) in all_pairs {
+            let vi_low = vi_term.to_lowercase();
             if src_lang == "eng_Latn" && tgt_lang == "vie_Latn" {
                 let en_core = strip_parenthetical(en_term);
                 let en_low = en_core.to_lowercase();
@@ -855,20 +1557,20 @@ impl SessionBrain {
                     candidates.push((en_core, vi_term.to_string()));
                 }
             } else if src_lang == "vie_Latn" && tgt_lang == "eng_Latn" {
-                if contains_whole(&low, vi_term)
-                    && !covered_sources.iter().any(|c| c.contains(vi_term))
+                if contains_whole(&low, &vi_low)
+                    && !covered_sources.iter().any(|c| c.contains(&vi_low))
                 {
-                    covered_sources.push(vi_term.to_string());
+                    covered_sources.push(vi_low);
                     candidates.push((vi_term.to_string(), en_term.to_string()));
                 }
             } else if src_lang == "vie_Latn" {
                 // For KO/JA/ZH/FR/DE targets: provide the international English concept anchor
-                // only for acronyms / exact proper terms to guide Hy-MT2 without forcing English prose
-                if contains_whole(&low, vi_term)
-                    && !covered_sources.iter().any(|c| c.contains(vi_term))
+                // only for acronyms / exact proper terms to guide Hy-MT3 without forcing English prose
+                if contains_whole(&low, &vi_low)
+                    && !covered_sources.iter().any(|c| c.contains(&vi_low))
                     && (en_term.contains('(') || en_term.chars().all(|c| c.is_uppercase() || !c.is_alphabetic()))
                 {
-                    covered_sources.push(vi_term.to_string());
+                    covered_sources.push(vi_low);
                     candidates.push((vi_term.to_string(), en_term.to_string()));
                 }
             }
@@ -889,6 +1591,87 @@ impl SessionBrain {
             .map(|(s, t)| format!("{s} → {t}"))
             .collect();
         (dedup, labels)
+    }
+
+    /// Build Pass-1 MT glossary combining exact academic/custom terms PLUS context-gated
+    /// conference/auditorium colloquial idioms (e.g., `"ở dưới"` -> `"in the audience"` in a
+    /// presentation context, never `"downstairs"`), without polluting academic terminology badges.
+    pub fn match_pass1_glossary(
+        &self,
+        text: &str,
+        src_lang: &str,
+        tgt_lang: &str,
+    ) -> Vec<(String, String)> {
+        let (mut pairs, _) = self.match_academic_terms(text, src_lang, tgt_lang);
+        if src_lang != "vie_Latn" || src_lang == tgt_lang {
+            return pairs;
+        }
+        let low = text.to_lowercase();
+        let has_pres_ctx = [
+            "thuyết trình", "trình bày", "diễn giả", "khán giả", "người tham dự",
+            "hội trường", "hội nghị", "hội thảo", "bài báo cáo", "tương tác",
+            "cộng tác", "câu hỏi", "điện thoại", "im re", "cắc cớ",
+        ]
+        .iter()
+        .any(|k| low.contains(k));
+
+        let mut push_if_absent = |src: &str, tgt: &str| {
+            if pairs.len() < 12 && !pairs.iter().any(|(es, _)| es.eq_ignore_ascii_case(src)) {
+                pairs.push((src.to_string(), tgt.to_string()));
+            }
+        };
+
+        if has_pres_ctx {
+            if contains_whole(&low, "ở dưới")
+                && (low.contains("điện thoại")
+                    || low.contains("khán giả")
+                    || low.contains("người tham dự")
+                    || low.contains("im re")
+                    || low.contains("ngồi")
+                    || low.contains("nói chuyện")
+                    || low.contains("thuyết trình")
+                    || low.contains("trình bày"))
+            {
+                match tgt_lang {
+                    "eng_Latn" => push_if_absent("ở dưới", "in the audience"),
+                    "fra_Latn" => push_if_absent("ở dưới", "dans le public"),
+                    "zho_Hans" => push_if_absent("ở dưới", "在台下"),
+                    "jpn_Jpan" => push_if_absent("ở dưới", "客席で"),
+                    "kor_Hang" => push_if_absent("ở dưới", "객석에서"),
+                    _ => {}
+                }
+            }
+            if contains_whole(&low, "nghe điện thoại") {
+                match tgt_lang {
+                    "eng_Latn" => push_if_absent("nghe điện thoại", "take phone calls"),
+                    "fra_Latn" => push_if_absent("nghe điện thoại", "répondre au téléphone"),
+                    "zho_Hans" => push_if_absent("nghe điện thoại", "接听电话"),
+                    "jpn_Jpan" => push_if_absent("nghe điện thoại", "電話に出る"),
+                    "kor_Hang" => push_if_absent("nghe điện thoại", "전화를 받다"),
+                    _ => {}
+                }
+            }
+            if contains_whole(&low, "cắc cớ") {
+                match tgt_lang {
+                    "eng_Latn" => push_if_absent("cắc cớ", "tricky or loaded"),
+                    "fra_Latn" => push_if_absent("cắc cớ", "pièges ou difficiles"),
+                    "zho_Hans" => push_if_absent("cắc cớ", "刁钻的"),
+                    "jpn_Jpan" => push_if_absent("cắc cớ", "意地悪な"),
+                    "kor_Hang" => push_if_absent("cắc cớ", "까다로운"),
+                    _ => {}
+                }
+            }
+            if contains_whole(&low, "im re") && tgt_lang == "eng_Latn" {
+                push_if_absent("im re", "stay completely silent");
+            }
+            if contains_whole(&low, "bài báo cáo")
+                && (low.contains("trình bày") || low.contains("thuyết trình") || low.contains("hiệu quả"))
+                && tgt_lang == "eng_Latn"
+            {
+                push_if_absent("bài báo cáo", "presentation");
+            }
+        }
+        pairs
     }
 }
 
@@ -973,7 +1756,7 @@ pub fn text_similarity(a: &str, b: &str) -> f64 {
 }
 
 /// Detect obvious foreign script leakage in Pass-1 (e.g., Google Translate leaking Russian "консоль" into Vietnamese).
-fn has_foreign_script_leak(text: &str, tgt_lang: &str) -> bool {
+pub fn has_foreign_script_leak(text: &str, tgt_lang: &str) -> bool {
     let is_latin_target = matches!(
         tgt_lang,
         "vie_Latn" | "eng_Latn" | "fra_Latn" | "deu_Latn" | "spa_Latn" | "ind_Latn" | "zsm_Latn"
@@ -987,6 +1770,61 @@ fn has_foreign_script_leak(text: &str, tgt_lang: &str) -> bool {
             || ('\u{3040}'..='\u{30FF}').contains(&c) // Japanese Kana
             || ('\u{AC00}'..='\u{D7AF}').contains(&c) // Korean Hangul
     })
+}
+
+/// Check whether the Pass-1 draft ALREADY contains every matched target term (ignoring spacing differences
+/// in CJK/Hangul such as `"다낭 건축대학교"` vs `"다낭건축대학교"` and case differences in Latin).
+/// Prevents Pass-2 from needlessly rewriting clean Google Cloud translations or degrading polite JA/KO register!
+pub fn draft_already_has_all_terms(
+    draft: &str,
+    matched_pairs: &[(String, String)],
+    tgt_lang: &str,
+) -> bool {
+    if matched_pairs.is_empty() {
+        return false;
+    }
+    let is_cjk_or_ko = matches!(tgt_lang, "jpn_Jpan" | "kor_Hang" | "zho_Hans" | "zho_Hant");
+    let norm = |s: &str| -> String {
+        let low = s.to_lowercase();
+        if is_cjk_or_ko {
+            low.chars().filter(|c| !c.is_whitespace()).collect()
+        } else {
+            low.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+    };
+    let draft_norm = norm(draft);
+    for (_, tgt) in matched_pairs {
+        let core = strip_parenthetical(tgt);
+        let core_norm = norm(&core);
+        if core_norm.is_empty() {
+            continue;
+        }
+        // Accept polite ceremonial Japanese/Korean delegate greeting synonyms (e.g. ご列席の皆様 / ご来賓の皆様 for ご出席の皆様)
+        if tgt_lang == "jpn_Jpan" && core == "ご出席の皆様" {
+            if draft_norm.contains("皆様") || draft_norm.contains("みなさん") {
+                continue;
+            }
+        }
+        if tgt_lang == "kor_Hang" && core == "존경하는 내빈 여러분" {
+            if draft_norm.contains("여러분") {
+                continue;
+            }
+        }
+        if tgt_lang == "zho_Hans" && core == "各位尊敬的代表" {
+            if draft_norm.contains("来宾") || draft_norm.contains("代表") || draft_norm.contains("各位") {
+                continue;
+            }
+        }
+        if tgt_lang == "fra_Latn" && core == "Mesdames et Messieurs les délégués" {
+            if draft_norm.contains("mesdames") || draft_norm.contains("délégués") || draft_norm.contains("distingués") {
+                continue;
+            }
+        }
+        if !draft_norm.contains(&core_norm) {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn passes_scientific_guard(
@@ -1012,10 +1850,17 @@ pub fn passes_scientific_guard(
     }
     let d_len = draft_translation.trim().chars().count().max(12);
     let r_len = r.chars().count();
-    if r_len as f64 > (d_len as f64) * 2.25 && r_len > 160 {
+    let is_compact_script = r.chars().any(|c| {
+        ('\u{3040}'..='\u{30FF}').contains(&c)
+            || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+            || ('\u{AC00}'..='\u{D7AF}').contains(&c)
+    });
+    let max_ratio = if is_compact_script { 1.85 } else { 2.25 };
+    let min_bloat_chars = if is_compact_script { 48 } else { 140 };
+    if r_len as f64 > (d_len as f64) * max_ratio && r_len > min_bloat_chars {
         return (
             false,
-            "Chặn Pass 2 vì diễn giải quá dài (>2.25× bản tạm)".to_string(),
+            format!("Chặn Pass 2 vì diễn giải quá dài ({r_len} vs {d_len} ký tự — nghi lặp ngữ cảnh)"),
         );
     }
     let sim = text_similarity(draft_translation, r);
@@ -1129,7 +1974,8 @@ impl ScientificRefiner {
                 let has_upgrade = !g.phonetic_fixes.is_empty()
                     || !g.applied_terms.is_empty()
                     || refined_src != normalized_src;
-                let (ok, note) = passes_scientific_guard(&refined_src, draft_translation, &refined_tr, has_upgrade);
+                // Always verify numbers against the original ASR text (not Gemini's self-edited source!)
+                let (ok, note) = passes_scientific_guard(&normalized_src, draft_translation, &refined_tr, has_upgrade);
                 let final_changed = g.changed && ok;
                 if final_changed {
                     brain.total_refined += 1;
@@ -1193,6 +2039,30 @@ impl ScientificRefiner {
             });
         }
 
+        // Preserve clean Pass-1 translations (especially polite JA/KO/FR Google Cloud outputs!)
+        // whenever all matched domain terms are already present and no ASR phonetic/script error occurred.
+        if !script_leak
+            && phonetic_fixes.is_empty()
+            && draft_already_has_all_terms(draft_translation, &matched_pairs, tgt_lang)
+        {
+            return Ok(RefineOutcome {
+                changed: false,
+                refined_source: normalized_src,
+                refined_translation: draft_translation.to_string(),
+                phonetic_fixes: vec![],
+                applied_terms: applied_term_labels,
+                new_terms: newly_learned,
+                detected_domain: brain.detected_domain.clone(),
+                running_topic: brain.running_topic.clone(),
+                refine_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0,
+                backend: "Tầng 1 Giữ nguyên (Đã đủ thuật ngữ chuẩn)".to_string(),
+                guard_note: "Bản Tầng 1 đã chứa đủ thuật ngữ chuyên ngành — giữ nguyên kính ngữ & 0ms trễ GPU".to_string(),
+                gemini_in_tokens: 0,
+                gemini_out_tokens: 0,
+                local_tokens: 0,
+            });
+        }
+
         let metal_ok = metal_mt
             .map(|m| m.supports_pair(src_lang, tgt_lang))
             .unwrap_or(false);
@@ -1239,14 +2109,28 @@ impl ScientificRefiner {
             });
         }
 
+        // Prevent 1.8B Hy-MT3 from accidentally copying earlier sentences into CJK/KO Pass-2 outputs:
+        // Pass-2 already supplies exact matched glossary + domain_hint, so keep context minimal.
+        let p2_context: Vec<String> = if matches!(tgt_lang, "jpn_Jpan" | "zho_Hans" | "zho_Hant" | "kor_Hang") {
+            vec![]
+        } else {
+            recent_context
+                .iter()
+                .rev()
+                .take(1)
+                .cloned()
+                .collect()
+        };
         let res = metal
-            .translate_full(
+            .translate_with_priority(
                 repaired_src.clone(),
                 src_lang.to_string(),
                 tgt_lang.to_string(),
                 matched_pairs,
-                recent_context.to_vec(),
+                p2_context,
                 domain_hint,
+                None,
+                MtPriority::Pass2,
                 None,
             )
             .await?;
@@ -1263,6 +2147,13 @@ impl ScientificRefiner {
             brain.total_terms_applied += applied_term_labels.len();
         }
 
+        #[cfg(target_os = "macos")]
+        let p2_label = format!("Apple Metal GPU Học thuật ({:.1} tok/s • 100% Offline)", res.tok_per_sec);
+        #[cfg(all(not(target_os = "macos"), feature = "windows-vulkan"))]
+        let p2_label = format!("Vulkan GPU Học thuật ({:.1} tok/s • 100% Offline)", res.tok_per_sec);
+        #[cfg(all(not(target_os = "macos"), not(feature = "windows-vulkan")))]
+        let p2_label = format!("Local Offline Học thuật ({:.1} tok/s • 100% Offline)", res.tok_per_sec);
+
         Ok(RefineOutcome {
             changed: ok,
             refined_source: if ok { repaired_src } else { normalized_src },
@@ -1277,7 +2168,7 @@ impl ScientificRefiner {
             detected_domain: brain.detected_domain.clone(),
             running_topic: brain.running_topic.clone(),
             refine_ms: (t0.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0,
-            backend: format!("Apple Metal GPU Học thuật ({:.1} tok/s • 100% Offline)", res.tok_per_sec),
+            backend: p2_label,
             guard_note: note,
             gemini_in_tokens: 0,
             gemini_out_tokens: 0,
@@ -1381,6 +2272,36 @@ mod tests {
         assert!(norm.contains("AI"));
         assert!(norm.contains("GPU"));
         assert!(norm.contains("Đại học Kiến trúc Đà Nẵng"));
+
+        // Partner country list disambiguation + comma insertion without breaking "giải pháp"
+        let countries = "VỚI CÁC ĐỐI TÁC TỪ ANH TRUNG QUỐC PHÁP NHẬT BẢN VÀ HÀN QUỐC";
+        let norm_c = normalize_vi_caps(countries);
+        assert_eq!(
+            norm_c,
+            "Với các đối tác từ Anh, Trung Quốc, Pháp, Nhật Bản và Hàn Quốc"
+        );
+        let safe_phrase = "CHÚNG TÔI GIỚI THIỆU CÁC GIẢI PHÁP TỐI ƯU HÓA TẠI VIỆT NAM";
+        let norm_s = normalize_vi_caps(safe_phrase);
+        assert!(norm_s.contains("giải pháp"));
+        assert!(norm_s.contains("Việt Nam"));
+
+        // Contextual Vietnamese pronoun "ai" ("who") vs acronym "AI" (Artificial Intelligence)
+        assert_eq!(
+            normalize_vi_caps("YÊU AI LỰA CHỌN CÔNG VIỆC GÌ"),
+            "Yêu ai lựa chọn công việc gì"
+        );
+        assert_eq!(
+            normalize_vi_caps("KHÔNG AI BIẾT TRƯỚC ĐƯỢC"),
+            "Không ai biết trước được"
+        );
+        assert_eq!(
+            normalize_vi_caps("AI CŨNG BIẾT CÔNG NGHỆ NÀY"),
+            "Ai cũng biết công nghệ này"
+        );
+        assert_eq!(
+            normalize_vi_caps("RA QUYẾT ĐỊNH TRONG THỜI ĐẠI AI"),
+            "Ra quyết định trong thời đại AI"
+        );
     }
 
     #[test]
@@ -1420,6 +2341,23 @@ mod tests {
         assert!(law_pairs.iter().any(|(_, t)| t == "force majeure clause"));
         assert!(law_pairs.iter().any(|(_, t)| t == "Net Present Value (NPV)"));
         assert!(law_pairs.iter().any(|(_, t)| t == "Internal Rate of Return (IRR)"));
+
+        // 4. 6-Language University Conference Glossary (VI <-> FR / ZH / JA / KO)
+        let dau = "Đại học Kiến trúc Đà Nẵng tổ chức hội nghị khoa học quốc tế về quy hoạch đô thị và kiến trúc bền vững.";
+        let (fr_pairs, _) = en_brain.match_academic_terms(dau, "vie_Latn", "fra_Latn");
+        assert!(fr_pairs.iter().any(|(_, t)| t == "Université d'Architecture de Da Nang"));
+        assert!(fr_pairs.iter().any(|(_, t)| t == "urbanisme"));
+        assert!(fr_pairs.iter().any(|(_, t)| t == "architecture durable"));
+        let (zh_pairs, _) = en_brain.match_academic_terms(dau, "vie_Latn", "zho_Hans");
+        assert!(zh_pairs.iter().any(|(_, t)| t == "岘港建筑大学"));
+        let (ja_pairs, _) = en_brain.match_academic_terms(dau, "vie_Latn", "jpn_Jpan");
+        assert!(ja_pairs.iter().any(|(_, t)| t == "ダナン建築大学"));
+        let (ko_pairs, _) = en_brain.match_academic_terms(dau, "vie_Latn", "kor_Hang");
+        assert!(ko_pairs.iter().any(|(_, t)| t == "다낭건축대학교"));
+        // Reverse French -> Vietnamese
+        let (fr_vi, _) = en_brain.match_academic_terms("L'urbanisme et l'architecture durable à Da Nang.", "fra_Latn", "vie_Latn");
+        assert!(fr_vi.iter().any(|(_, t)| t == "quy hoạch đô thị"));
+        assert!(fr_vi.iter().any(|(_, t)| t == "kiến trúc bền vững"));
     }
 
     #[test]
@@ -1447,5 +2385,72 @@ mod tests {
             true,
         );
         assert!(ok3);
+    }
+
+    #[test]
+    fn test_clean_spoken_for_mt_removes_disfluencies_and_preserves_reduplicatives() {
+        let live = "Ờ sau khi mình trình bày xong á thì họ đã đã hỏi những cái câu những câu rất là cắt cớ về cái cái sản phẩm của vinhom và chat gbt";
+        let cleaned = clean_spoken_for_mt(live, "vie_Latn");
+        assert_eq!(
+            cleaned,
+            "Sau khi mình trình bày xong thì họ đã hỏi những câu rất là cắc cớ về cái sản phẩm của Vinhomes và ChatGPT"
+        );
+
+        // Preserve genuine Vietnamese reduplicatives and "Châu Á" / "Đông Nam Á"
+        let safe = "Chúng ta làm từ từ, từng bước một ở khu vực Đông Nam Á và Châu Á để cải thiện dần dần.";
+        assert_eq!(clean_spoken_for_mt(safe, "vie_Latn"), safe);
+
+        // Context-gated auditorium idioms
+        let brain = SessionBrain::default();
+        let aud = "Họ im re hoặc nghe điện thoại ở dưới rồi hỏi những câu rất là cắc cớ sau bài báo cáo thuyết trình.";
+        let pairs = brain.match_pass1_glossary(aud, "vie_Latn", "eng_Latn");
+        assert!(pairs.iter().any(|(s, t)| s == "ở dưới" && t == "in the audience"));
+        assert!(pairs.iter().any(|(s, t)| s == "cắc cớ" && t == "tricky or loaded"));
+        assert!(pairs.iter().any(|(s, t)| s == "bài báo cáo" && t == "presentation"));
+        // Non-presentation context ("ở dưới tầng một") must NOT map to "in the audience"
+        let non_pres = "Kho lưu trữ nằm ở dưới tầng một của tòa nhà.";
+        let pairs2 = brain.match_pass1_glossary(non_pres, "vie_Latn", "eng_Latn");
+        assert!(!pairs2.iter().any(|(s, _)| s == "ở dưới"));
+    }
+
+    #[test]
+    fn test_draft_already_has_all_terms_preserves_polite_ja_ko_and_triggers_on_missing() {
+        let brain = SessionBrain::default();
+        let dau = "Đại học Kiến trúc Đà Nẵng tổ chức hội nghị khoa học quốc tế về quy hoạch đô thị và kiến trúc bền vững.";
+        // Google's polite Korean translation (spaced) must match all 4 terms -> skip Pass-2!
+        let (ko_pairs, _) = brain.match_academic_terms(dau, "vie_Latn", "kor_Hang");
+        let google_ko = "다낭 건축대학교는 도시 계획 및 지속 가능한 건축에 관한 국제 학술 회의를 개최합니다.";
+        assert!(draft_already_has_all_terms(google_ko, &ko_pairs, "kor_Hang"));
+
+        // Google's polite Japanese translation must match all 4 terms -> skip Pass-2!
+        let (ja_pairs, _) = brain.match_academic_terms(dau, "vie_Latn", "jpn_Jpan");
+        let google_ja = "ダナン建築大学は、都市計画と持続可能な建築に関する国際学術会議を開催します。";
+        assert!(draft_already_has_all_terms(google_ja, &ja_pairs, "jpn_Jpan"));
+
+        // Google's amateur architecture EN translation ("land use ratio") MUST NOT pass -> trigger Pass-2!
+        let arch = "Đồ án điều chỉnh mật độ xây dựng, hệ số sử dụng đất và bố trí mặt bằng công năng nhằm tối ưu thông gió đối lưu chéo.";
+        let (en_pairs, _) = brain.match_academic_terms(arch, "vie_Latn", "eng_Latn");
+        let google_arch = "The project involves adjusting building density, land use ratio, and functional layout to optimize cross-convective ventilation.";
+        assert!(!draft_already_has_all_terms(google_arch, &en_pairs, "eng_Latn"));
+        // Cyrillic leak check
+        assert!(has_foreign_script_leak("Dầm консоль thể hiện biến dạng dẻo", "vie_Latn"));
+
+        // Polite Japanese ceremonial greeting synonym (ご列席の皆様) must NOT trigger Pass-2 overwrite
+        let greet = "Kính thưa quý vị đại biểu, chúng tôi rất vinh dự đón tiếp các giáo sư đến từ Nhật Bản.";
+        let (greet_ja_pairs, _) = brain.match_academic_terms(greet, "vie_Latn", "jpn_Jpan");
+        assert!(draft_already_has_all_terms(
+            "ご列席の皆様、日本からお越しいただいた教授陣を心より歓迎いたします。",
+            &greet_ja_pairs,
+            "jpn_Jpan"
+        ));
+
+        // CJK context-copy hallucination guard must block bloated 3.4x Japanese output!
+        let (ok_cjk, _) = passes_scientific_guard(
+            greet,
+            "ご列席の皆様、日本からお越しいただいた教授陣を心より歓迎いたします。",
+            "ご出席の皆様、ダナン建築大学が都市計画および持続可能な建築に関する国際学術会議を開催することは、大変光栄に存じます。建築密度の調整、土地利用係数および機能面積の配置に関する論文は、交差対流風通を最適化することを目的としています。",
+            true,
+        );
+        assert!(!ok_cjk);
     }
 }

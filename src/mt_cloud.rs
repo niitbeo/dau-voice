@@ -15,7 +15,7 @@ pub struct CloudTranslationResult {
 #[derive(Clone)]
 pub struct CloudTranslator {
     client: reqwest::Client,
-    pub google_api_key: String,
+    google_api_key: Arc<std::sync::RwLock<String>>,
     usage: Arc<ApiUsageTracker>,
 }
 
@@ -23,18 +23,41 @@ impl CloudTranslator {
     pub fn new(google_api_key: String, usage: Arc<ApiUsageTracker>) -> Self {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
-            .pool_max_idle_per_host(8)
+            .pool_max_idle_per_host(16)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             client,
-            google_api_key,
+            google_api_key: Arc::new(std::sync::RwLock::new(google_api_key.trim().to_string())),
             usage,
         }
     }
 
+    pub fn google_key(&self) -> String {
+        self.google_api_key
+            .read()
+            .map(|k| k.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_google_key(&self, key: &str) {
+        if let Ok(mut w) = self.google_api_key.write() {
+            *w = key.trim().to_string();
+        }
+    }
+
     pub fn has_google_key(&self) -> bool {
-        !self.google_api_key.trim().is_empty()
+        !self.google_key().trim().is_empty()
+    }
+
+    /// Share the underlying HTTP/2 connection pool and live Google API key across rooms
+    /// while isolating per-room usage/cost accounting.
+    pub fn clone_with_usage(&self, usage: Arc<ApiUsageTracker>) -> Self {
+        Self {
+            client: self.client.clone(),
+            google_api_key: self.google_api_key.clone(),
+            usage,
+        }
     }
 
     pub async fn translate(
@@ -66,7 +89,8 @@ impl CloudTranslator {
         }
 
         let t0 = Instant::now();
-        if self.has_google_key() {
+        let paid_key = self.google_key();
+        if !paid_key.is_empty() {
             let mut body = serde_json::json!({
                 "q": clean,
                 "target": tgt_short,
@@ -75,13 +99,21 @@ impl CloudTranslator {
             if let Some(s) = src_short {
                 body["source"] = serde_json::json!(s);
             }
-            let url = format!(
-                "https://translation.googleapis.com/language/translate/v2?key={}",
-                urlencoding::encode(&self.google_api_key)
-            );
-            let resp = self.client.post(&url).json(&body).send().await?;
-            if resp.status().is_success() {
-                let v: serde_json::Value = resp.json().await?;
+            let url = "https://translation.googleapis.com/language/translate/v2";
+            let resp = self
+                .client
+                .post(url)
+                .header("x-goog-api-key", paid_key.trim())
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| anyhow!("Google Cloud Translate network error: {}", e.without_url()))?;
+            let status = resp.status();
+            if status.is_success() {
+                let v: serde_json::Value = resp
+                    .json()
+                    .await
+                    .map_err(|e| anyhow!("Google Cloud Translate JSON error: {}", e.without_url()))?;
                 if let Some(t) = v["data"]["translations"][0]["translatedText"].as_str() {
                     self.usage.add_translate_chars(clean.chars().count() as u64);
                     return Ok(CloudTranslationResult {
@@ -90,6 +122,13 @@ impl CloudTranslator {
                         backend: "Google Cloud Translate v2 (Rust reqwest)".to_string(),
                     });
                 }
+                return Err(anyhow!("Google Cloud Translate v2 trả về dữ liệu trống"));
+            } else {
+                let err_snippet = resp.text().await.unwrap_or_default();
+                let short_err: String = err_snippet.chars().take(180).collect();
+                return Err(anyhow!(
+                    "Google Cloud Translate v2 HTTP {status} (kiểm tra khóa API / hạn mức): {short_err}"
+                ));
             }
         }
 
@@ -133,11 +172,19 @@ impl CloudTranslator {
             urlencoding::encode(tgt_short),
             urlencoding::encode(clean)
         );
-        let resp = self.client.get(&url).send().await?;
+        let resp = self
+            .client
+            .get(&url)
+            .send()
+            .await
+            .map_err(|e| anyhow!("Free HTTPS translate network error: {}", e.without_url()))?;
         if !resp.status().is_success() {
             return Err(anyhow!("Free HTTPS translate HTTP {}", resp.status()));
         }
-        let v: serde_json::Value = resp.json().await?;
+        let v: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| anyhow!("Free HTTPS translate JSON error: {}", e.without_url()))?;
         let mut out = String::new();
         if let Some(arr) = v.get(0).and_then(|x| x.as_array()) {
             for seg in arr {

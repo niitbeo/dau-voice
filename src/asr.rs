@@ -5,8 +5,145 @@ use sherpa_onnx::{
     OfflineRecognizer, OfflineRecognizerConfig, OnlineRecognizer, OnlineRecognizerConfig,
     VoiceActivityDetector, VadModelConfig, Wave,
 };
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+/// Built-in default Vietnamese conference hotwords for Da Nang University of Architecture (DAU)
+/// and auditorium speaking contexts (encoded dynamically against Zipformer-70k `tokens.txt`).
+pub const DEFAULT_VI_CONFERENCE_HOTWORDS: &[&str] = &[
+    "Đại học Kiến trúc Đà Nẵng",
+    "Đà Nẵng",
+    "quy hoạch đô thị",
+    "kiến trúc bền vững",
+    "mặt bằng công năng",
+    "mật độ xây dựng",
+    "hệ số sử dụng đất",
+    "thông gió đối lưu chéo",
+    "vi khí hậu",
+    "bê tông cốt thép",
+    "phần tử hữu hạn",
+    "ứng suất cắt",
+    "móng cọc khoan nhồi",
+    "trí tuệ nhân tạo",
+    "hội nghị khoa học",
+    "thuyết trình",
+    "bài báo cáo",
+    "cộng tác",
+    "cắc cớ",
+    "lỗ hổng",
+];
+
+/// SentencePiece BPE hotword encoder backed directly by the model's `tokens.txt`.
+/// Guarantees 100% valid token IDs for `sherpa-onnx` `modified_beam_search` without requiring `bpe.vocab`.
+#[derive(Debug, Clone, Default)]
+pub struct BpeHotwordEncoder {
+    vocab: HashSet<String>,
+    max_piece_chars: usize,
+}
+
+impl BpeHotwordEncoder {
+    pub fn from_tokens_file(path: &Path) -> Option<Self> {
+        let content = std::fs::read_to_string(path).ok()?;
+        Some(Self::from_tokens_str(&content))
+    }
+
+    pub fn from_tokens_str(content: &str) -> Self {
+        let mut vocab = HashSet::new();
+        let mut max_piece_chars = 1usize;
+        for line in content.lines() {
+            if let Some(piece) = line.split_whitespace().next() {
+                if piece.is_empty()
+                    || piece == "<blk>"
+                    || piece == "<sos/eos>"
+                    || piece == "<unk>"
+                {
+                    continue;
+                }
+                let n = piece.chars().count();
+                if n > max_piece_chars {
+                    max_piece_chars = n;
+                }
+                vocab.insert(piece.to_string());
+            }
+        }
+        Self {
+            vocab,
+            max_piece_chars,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vocab.is_empty()
+    }
+
+    /// Encode a single phrase into space-separated uppercase SentencePiece BPE pieces
+    /// (e.g. `"Đà Nẵng"` -> `Some("▁ĐÀ ▁NẴNG")`). Returns `None` if any character cannot be matched.
+    pub fn encode_phrase(&self, phrase: &str) -> Option<String> {
+        if self.vocab.is_empty() {
+            return None;
+        }
+        let cleaned: String = phrase
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+            .collect();
+        let words: Vec<String> = cleaned
+            .split_whitespace()
+            .map(|w| w.to_uppercase())
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.is_empty() || words.len() > 10 {
+            return None;
+        }
+
+        let mut pieces: Vec<String> = Vec::with_capacity(words.len() * 2);
+        for w in words {
+            let mut chars: Vec<char> = Vec::with_capacity(w.chars().count() + 1);
+            chars.push('\u{2581}');
+            chars.extend(w.chars());
+            let mut pos = 0usize;
+            while pos < chars.len() {
+                let max_end = (pos + self.max_piece_chars).min(chars.len());
+                let mut matched: Option<(usize, String)> = None;
+                for end in (pos + 1..=max_end).rev() {
+                    let cand: String = chars[pos..end].iter().collect();
+                    if self.vocab.contains(&cand) {
+                        matched = Some((end, cand));
+                        break;
+                    }
+                }
+                if let Some((next_pos, piece)) = matched {
+                    pieces.push(piece);
+                    pos = next_pos;
+                } else {
+                    return None;
+                }
+            }
+        }
+        if pieces.is_empty() || pieces.len() > 18 {
+            return None;
+        }
+        Some(pieces.join(" "))
+    }
+
+    /// Encode a list of hotword phrases into the newline-delimited string expected by
+    /// `OfflineRecognizer::create_stream_with_hotwords`.
+    pub fn encode_phrases(&self, phrases: &[String]) -> String {
+        let mut seen = HashSet::new();
+        let mut lines = Vec::new();
+        for p in phrases {
+            if let Some(enc) = self.encode_phrase(p) {
+                if seen.insert(enc.clone()) {
+                    lines.push(enc);
+                }
+                if lines.len() >= 40 {
+                    break;
+                }
+            }
+        }
+        lines.join("\n")
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AsrEvent {
@@ -51,13 +188,18 @@ pub enum RustAsrEngine {
         online: OnlineRecognizer,
         stream: sherpa_onnx::OnlineStream,
         offline_70k: OfflineRecognizer,
+        hotword_encoder: BpeHotwordEncoder,
+        hotwords_encoded: String,
         utterance_pcm: Vec<f32>,
+        speech_started: bool,
         last_partial: String,
     },
     OfflineVad {
         name: String,
         lang: String,
         recognizer: OfflineRecognizer,
+        hotword_encoder: Option<BpeHotwordEncoder>,
+        hotwords_encoded: String,
         vad: VoiceActivityDetector,
         pending: Vec<f32>,
     },
@@ -76,7 +218,9 @@ impl RustAsrEngine {
                     .as_ref()
                     .ok_or_else(|| anyhow!("Không tìm thấy model zipformer-30m-streaming-vi"))?;
                 if let Some(dir_70k) = models.zipformer_vi_70k.as_ref() {
-                    if let Ok(offline_70k) = Self::load_offline_transducer_recognizer(dir_70k, threads) {
+                    if let Ok((offline_70k, hotword_encoder)) =
+                        Self::load_offline_transducer_recognizer(dir_70k, threads)
+                    {
                         if let Self::OnlineStreaming {
                             recognizer: online,
                             stream,
@@ -88,13 +232,25 @@ impl RustAsrEngine {
                             dir_30m,
                             threads,
                         )? {
+                            let default_phrases: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
+                                .iter()
+                                .map(|s| s.to_string())
+                                .collect();
+                            let hotwords_encoded = hotword_encoder.encode_phrases(&default_phrases);
+                            tracing::info!(
+                                "Zipformer-VI 70k BPE Hotwords active ({} phrases)",
+                                hotwords_encoded.lines().count()
+                            );
                             return Ok(Self::HybridViTwoPass {
-                                name: "Zipformer-VI 2-Pass (30M Live + 68M 70,000h)".to_string(),
+                                name: "Zipformer-VI 2-Pass (30M Live + 68M 70,000h + Hotwords)".to_string(),
                                 lang: "vie_Latn".to_string(),
                                 online,
                                 stream,
                                 offline_70k,
+                                hotword_encoder,
+                                hotwords_encoded,
                                 utterance_pcm: Vec::with_capacity(64_000),
+                                speech_started: false,
                                 last_partial,
                             });
                         }
@@ -118,12 +274,20 @@ impl RustAsrEngine {
                     .silero_vad
                     .as_ref()
                     .ok_or_else(|| anyhow!("Không tìm thấy silero_vad_v5.onnx"))?;
-                let recognizer = Self::load_offline_transducer_recognizer(dir_70k, threads)?;
+                let (recognizer, hotword_encoder) =
+                    Self::load_offline_transducer_recognizer(dir_70k, threads)?;
+                let default_phrases: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect();
+                let hotwords_encoded = hotword_encoder.encode_phrases(&default_phrases);
                 let vad = Self::load_silero_vad(vad_path)?;
                 Ok(Self::OfflineVad {
-                    name: "Zipformer-68M-VI 70,000h + Silero VAD (Rust)".to_string(),
+                    name: "Zipformer-68M-VI 70,000h + Hotwords + Silero VAD (Rust)".to_string(),
                     lang: "vie_Latn".to_string(),
                     recognizer,
+                    hotword_encoder: Some(hotword_encoder),
+                    hotwords_encoded,
                     vad,
                     pending: Vec::with_capacity(1024),
                 })
@@ -134,6 +298,13 @@ impl RustAsrEngine {
                     .as_ref()
                     .ok_or_else(|| anyhow!("Không tìm thấy model zipformer-multi 8 NN"))?;
                 Self::load_online_transducer("Zipformer-Multi-8NN (Rust Streaming)", "auto", dir, threads)
+            }
+            "zipformer-fr" => {
+                let dir = models
+                    .zipformer_fr
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("Không tìm thấy model zipformer-fr tiếng Pháp"))?;
+                Self::load_online_transducer("Zipformer-FR Streaming (Tiếng Pháp • Rust)", "fra_Latn", dir, threads)
             }
             "whisper-turbo" => {
                 let dir = models
@@ -146,11 +317,12 @@ impl RustAsrEngine {
                     .ok_or_else(|| anyhow!("Không tìm thấy silero_vad_v5.onnx"))?;
                 Self::load_whisper_vad(dir, vad_path, threads)
             }
-            "moonshine-en" | "moonshine-ja" | "moonshine-ko" => {
+            "moonshine-en" | "moonshine-zh" | "moonshine-ja" | "moonshine-ko" => {
                 let (dir_opt, label, lang) = match asr_choice {
-                    "moonshine-en" => (&models.moonshine_en, "Moonshine-Base-EN (Rust)", "eng_Latn"),
-                    "moonshine-ja" => (&models.moonshine_ja, "Moonshine-Base-JA (Rust)", "jpn_Jpan"),
-                    _ => (&models.moonshine_ko, "Moonshine-Tiny-KO (Rust)", "kor_Hang"),
+                    "moonshine-en" => (&models.moonshine_en, "Moonshine-Base-EN (Tiếng Anh • Rust)", "eng_Latn"),
+                    "moonshine-zh" => (&models.moonshine_zh, "Moonshine-Base-ZH (Tiếng Trung • Rust)", "zho_Hans"),
+                    "moonshine-ja" => (&models.moonshine_ja, "Moonshine-Base-JA (Tiếng Nhật • Rust)", "jpn_Jpan"),
+                    _ => (&models.moonshine_ko, "Moonshine-Tiny-KO (Tiếng Hàn • Rust)", "kor_Hang"),
                 };
                 let dir = dir_opt
                     .as_ref()
@@ -183,9 +355,9 @@ impl RustAsrEngine {
         cfg.model_config.provider = Some("cpu".to_string());
         cfg.decoding_method = Some("greedy_search".to_string());
         cfg.enable_endpoint = true;
-        cfg.rule1_min_trailing_silence = 1.3;
-        cfg.rule2_min_trailing_silence = 0.65;
-        cfg.rule3_min_utterance_length = 8.5;
+        cfg.rule1_min_trailing_silence = 1.8;
+        cfg.rule2_min_trailing_silence = 1.05;
+        cfg.rule3_min_utterance_length = 16.0;
 
         let recognizer = OnlineRecognizer::create(&cfg)
             .ok_or_else(|| anyhow!("Khởi tạo sherpa-onnx OnlineRecognizer thất bại"))?;
@@ -199,7 +371,10 @@ impl RustAsrEngine {
         })
     }
 
-    fn load_offline_transducer_recognizer(dir: &Path, threads: i32) -> Result<OfflineRecognizer> {
+    fn load_offline_transducer_recognizer(
+        dir: &Path,
+        threads: i32,
+    ) -> Result<(OfflineRecognizer, BpeHotwordEncoder)> {
         let encoder = find_file_with_prefix(dir, "encoder", ".int8.onnx")
             .or_else(|| find_file_with_prefix(dir, "encoder", ".onnx"))
             .ok_or_else(|| anyhow!("Thiếu offline transducer encoder*.onnx trong {}", dir.display()))?;
@@ -209,7 +384,9 @@ impl RustAsrEngine {
         let joiner = find_file_with_prefix(dir, "joiner", ".int8.onnx")
             .or_else(|| find_file_with_prefix(dir, "joiner", ".onnx"))
             .ok_or_else(|| anyhow!("Thiếu offline transducer joiner*.onnx trong {}", dir.display()))?;
-        let tokens = dir.join("tokens.txt").to_string_lossy().to_string();
+        let tokens_path = dir.join("tokens.txt");
+        let tokens = tokens_path.to_string_lossy().to_string();
+        let hw_encoder = BpeHotwordEncoder::from_tokens_file(&tokens_path).unwrap_or_default();
 
         let mut cfg = OfflineRecognizerConfig::default();
         cfg.model_config.transducer.encoder = Some(encoder);
@@ -218,10 +395,48 @@ impl RustAsrEngine {
         cfg.model_config.tokens = Some(tokens);
         cfg.model_config.num_threads = threads;
         cfg.model_config.provider = Some("cpu".to_string());
-        cfg.decoding_method = Some("greedy_search".to_string());
+        if !hw_encoder.is_empty() {
+            // Enable native sherpa-onnx contextual hotword biasing via modified_beam_search!
+            cfg.decoding_method = Some("modified_beam_search".to_string());
+            cfg.max_active_paths = 4;
+            cfg.hotwords_score = 1.5;
+        } else {
+            cfg.decoding_method = Some("greedy_search".to_string());
+        }
 
-        OfflineRecognizer::create(&cfg)
-            .ok_or_else(|| anyhow!("Khởi tạo sherpa-onnx OfflineRecognizer transducer thất bại"))
+        let recognizer = OfflineRecognizer::create(&cfg)
+            .ok_or_else(|| anyhow!("Khởi tạo sherpa-onnx OfflineRecognizer transducer thất bại"))?;
+        Ok((recognizer, hw_encoder))
+    }
+
+    /// Dynamically update ASR contextual hotwords (e.g. when user adds custom terms or switches domain).
+    pub fn set_hotwords(&mut self, extra_phrases: &[String]) {
+        let mut combined: Vec<String> = Vec::with_capacity(extra_phrases.len() + DEFAULT_VI_CONFERENCE_HOTWORDS.len());
+        for p in extra_phrases {
+            if !p.trim().is_empty() {
+                combined.push(p.trim().to_string());
+            }
+        }
+        for &d in DEFAULT_VI_CONFERENCE_HOTWORDS {
+            combined.push(d.to_string());
+        }
+        match self {
+            Self::HybridViTwoPass {
+                hotword_encoder,
+                hotwords_encoded,
+                ..
+            } => {
+                *hotwords_encoded = hotword_encoder.encode_phrases(&combined);
+            }
+            Self::OfflineVad {
+                hotword_encoder: Some(enc),
+                hotwords_encoded,
+                ..
+            } => {
+                *hotwords_encoded = enc.encode_phrases(&combined);
+            }
+            _ => {}
+        }
     }
 
     fn load_silero_vad(vad_path: &Path) -> Result<VoiceActivityDetector> {
@@ -266,6 +481,8 @@ impl RustAsrEngine {
             name: "Whisper-Turbo 99-NN + Silero VAD (Rust)".to_string(),
             lang: "auto".to_string(),
             recognizer,
+            hotword_encoder: None,
+            hotwords_encoded: String::new(),
             vad,
             pending: Vec::with_capacity(1024),
         })
@@ -300,6 +517,8 @@ impl RustAsrEngine {
             name: name.to_string(),
             lang: lang.to_string(),
             recognizer,
+            hotword_encoder: None,
+            hotwords_encoded: String::new(),
             vad,
             pending: Vec::with_capacity(1024),
         })
@@ -341,8 +560,9 @@ impl RustAsrEngine {
                 }
                 if recognizer.is_endpoint(stream) {
                     if let Some(res) = recognizer.get_result(stream) {
-                        let txt = res.text.trim().to_string();
-                        if !txt.is_empty() {
+                        let raw_txt = res.text.replace('\u{2581}', " ").trim().to_string();
+                        let txt = collapse_cjk_interchar_spaces(&raw_txt, lang);
+                        if !txt.is_empty() && !is_spurious_asr_noise(&txt, lang) {
                             events.push(AsrEvent {
                                 is_final: true,
                                 text: txt,
@@ -362,14 +582,37 @@ impl RustAsrEngine {
                 online,
                 stream,
                 offline_70k,
+                hotword_encoder: _,
+                hotwords_encoded,
                 utterance_pcm,
+                speech_started,
                 last_partial,
             } => {
-                utterance_pcm.extend_from_slice(samples_16k);
-                const MAX_UTT_SAMPLES: usize = 400_000; // 25s @ 16kHz
-                if utterance_pcm.len() > MAX_UTT_SAMPLES {
-                    let excess = utterance_pcm.len() - MAX_UTT_SAMPLES;
-                    utterance_pcm.drain(..excess);
+                let chunk_rms = if !samples_16k.is_empty() {
+                    (samples_16k.iter().map(|&x| x * x).sum::<f32>() / samples_16k.len() as f32)
+                        .sqrt()
+                } else {
+                    0.0
+                };
+                if !*speech_started {
+                    if chunk_rms >= 0.004 || !last_partial.is_empty() {
+                        *speech_started = true;
+                        utterance_pcm.extend_from_slice(samples_16k);
+                    } else {
+                        // Keep at most 400ms (6400 samples) pre-roll silence instead of 15s+ leading silence
+                        utterance_pcm.extend_from_slice(samples_16k);
+                        if utterance_pcm.len() > 6400 {
+                            let excess = utterance_pcm.len() - 6400;
+                            utterance_pcm.drain(..excess);
+                        }
+                    }
+                } else {
+                    utterance_pcm.extend_from_slice(samples_16k);
+                    const MAX_UTT_SAMPLES: usize = 400_000; // 25s @ 16kHz
+                    if utterance_pcm.len() > MAX_UTT_SAMPLES {
+                        let excess = utterance_pcm.len() - MAX_UTT_SAMPLES;
+                        utterance_pcm.drain(..excess);
+                    }
                 }
 
                 let t0 = Instant::now();
@@ -384,6 +627,7 @@ impl RustAsrEngine {
                     if let Some(res) = online.get_result(stream) {
                         let txt = res.text.trim().to_string();
                         if !txt.is_empty() && txt != *last_partial {
+                            *speech_started = true;
                             *last_partial = txt.clone();
                             events.push(AsrEvent {
                                 is_final: false,
@@ -403,22 +647,26 @@ impl RustAsrEngine {
                     let mut final_txt = online_txt.clone();
                     let mut final_ms = live_ms;
 
-                    let rms = if !utterance_pcm.is_empty() {
-                        (utterance_pcm.iter().map(|&x| x * x).sum::<f32>()
-                            / utterance_pcm.len() as f32)
-                            .sqrt()
-                    } else {
-                        0.0
-                    };
+                    // Peak 100ms-window RMS prevents leading/trailing silence from diluting RMS below threshold
+                    let peak_rms = utterance_pcm
+                        .chunks(1600)
+                        .map(|c| {
+                            (c.iter().map(|&x| x * x).sum::<f32>() / c.len().max(1) as f32).sqrt()
+                        })
+                        .fold(0.0f32, f32::max);
 
-                    if !online_txt.is_empty() && utterance_pcm.len() >= 3200 && rms >= 0.004 {
+                    if !online_txt.is_empty() && utterance_pcm.len() >= 4800 && peak_rms >= 0.005 {
                         let t_off = Instant::now();
-                        let off_stream = offline_70k.create_stream();
+                        let off_stream = if !hotwords_encoded.is_empty() {
+                            offline_70k.create_stream_with_hotwords(hotwords_encoded)
+                        } else {
+                            offline_70k.create_stream()
+                        };
                         off_stream.accept_waveform(16000, utterance_pcm);
                         offline_70k.decode(&off_stream);
                         let off_ms = t_off.elapsed().as_secs_f64() * 1000.0;
                         if let Some(off_res) = off_stream.get_result() {
-                            let off_txt = off_res.text.trim().to_string();
+                            let off_txt = off_res.text.replace('\u{2581}', " ").trim().to_string();
                             if !off_txt.is_empty() {
                                 final_txt = off_txt;
                                 final_ms = off_ms;
@@ -426,7 +674,12 @@ impl RustAsrEngine {
                         }
                     }
 
-                    if !final_txt.is_empty() {
+                    let too_short_fragment =
+                        utterance_pcm.len() < 4800 && final_txt.split_whitespace().count() <= 1;
+                    if !final_txt.is_empty()
+                        && !too_short_fragment
+                        && !is_spurious_asr_noise(&final_txt, lang)
+                    {
                         events.push(AsrEvent {
                             is_final: true,
                             text: final_txt,
@@ -438,12 +691,15 @@ impl RustAsrEngine {
                     online.reset(stream);
                     last_partial.clear();
                     utterance_pcm.clear();
+                    *speech_started = false;
                 }
             }
             Self::OfflineVad {
                 name,
                 lang,
                 recognizer,
+                hotword_encoder: _,
+                hotwords_encoded,
                 vad,
                 pending,
             } => {
@@ -460,18 +716,23 @@ impl RustAsrEngine {
                             continue;
                         }
                         let t0 = Instant::now();
-                        let stream = recognizer.create_stream();
+                        let stream = if !hotwords_encoded.is_empty() {
+                            recognizer.create_stream_with_hotwords(hotwords_encoded)
+                        } else {
+                            recognizer.create_stream()
+                        };
                         stream.accept_waveform(16000, &seg_samples);
                         recognizer.decode(&stream);
                         let decode_ms = t0.elapsed().as_secs_f64() * 1000.0;
                         if let Some(res) = stream.get_result() {
-                            let txt = res.text.trim().to_string();
-                            if !txt.is_empty() {
-                                let detected = if !res.lang.trim().is_empty() {
-                                    map_whisper_lang(&res.lang)
-                                } else {
-                                    lang.clone()
-                                };
+                            let detected = if !res.lang.trim().is_empty() {
+                                map_whisper_lang(&res.lang, lang)
+                            } else {
+                                lang.clone()
+                            };
+                            let raw_txt = res.text.replace('\u{2581}', " ").trim().to_string();
+                            let txt = collapse_cjk_interchar_spaces(&raw_txt, &detected);
+                            if !txt.is_empty() && !is_spurious_asr_noise(&txt, &detected) {
                                 events.push(AsrEvent {
                                     is_final: true,
                                     text: txt,
@@ -491,21 +752,131 @@ impl RustAsrEngine {
     }
 }
 
-fn map_whisper_lang(code: &str) -> String {
-    match code.trim().to_lowercase().as_str() {
+/// Collapse spurious spaces between adjacent CJK/Japanese Kana characters emitted by
+/// character-tokenized ASR models like `Moonshine-JA` / `Moonshine-ZH` (`"仕 上 げ を し て"` -> `"仕上げをして"`).
+/// Preserves spaces around Latin/ASCII words and leaves Korean (Hangul uses real word spacing) untouched!
+pub fn collapse_cjk_interchar_spaces(text: &str, lang: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let is_cjk_lang = matches!(lang, "jpn_Jpan" | "zho_Hans" | "zho_Hant" | "auto");
+    if !is_cjk_lang {
+        return trimmed.to_string();
+    }
+    let is_cjk_char = |c: char| -> bool {
+        ('\u{3040}'..='\u{30FF}').contains(&c) // Hiragana & Katakana
+            || ('\u{4E00}'..='\u{9FFF}').contains(&c) // CJK Unified Ideographs
+            || ('\u{3000}'..='\u{303F}').contains(&c) // CJK Symbols & Punctuation
+            || ('\u{FF01}'..='\u{FF60}').contains(&c) // Fullwidth forms
+            || c == 'ー'
+    };
+    let chars: Vec<char> = trimmed.chars().collect();
+    let mut out = String::with_capacity(trimmed.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            let prev_cjk = out.chars().next_back().map(is_cjk_char).unwrap_or(false);
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            let next_cjk = chars.get(j).copied().map(is_cjk_char).unwrap_or(false);
+            if prev_cjk && next_cjk {
+                i = j;
+                continue;
+            }
+            out.push(' ');
+            i = j;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Filter out common single-token trailing-silence hallucinations (e.g., Zipformer-VI emitting
+/// a lone `"FOR"` / `"THE"` / `"A"` on <300ms silence tails) so phantom noise never pollutes LED stage captions.
+fn is_spurious_asr_noise(text: &str, lang: &str) -> bool {
+    let clean = text.trim();
+    if clean.is_empty() || !clean.chars().any(|c| c.is_alphanumeric()) {
+        return true;
+    }
+    let words: Vec<&str> = clean.split_whitespace().collect();
+    if words.len() == 1 {
+        let w = words[0].trim_matches(|c: char| !c.is_alphanumeric());
+        if w.is_empty() {
+            return true;
+        }
+        let up = w.to_uppercase();
+        if matches!(
+            up.as_str(),
+            "UH" | "UM" | "HM" | "HMM" | "MM" | "AH" | "ER" | "OH" | "A" | "I" | "E" | "O" | "U"
+        ) {
+            return true;
+        }
+        if lang == "vie_Latn" && w.is_ascii() {
+            // Letters F, J, W, Z and English consonant clusters do not exist in native Vietnamese words;
+            // when Zipformer-VI emits them as a lone 1-word trailing fragment (e.g. "FOR", "PRE", "PRO", "THE"),
+            // it is always a trailing-silence subword artifact.
+            let is_known_acronym = matches!(
+                up.as_str(),
+                "AI" | "BIM" | "LED" | "QR" | "GPU" | "CPU" | "API" | "LLM" | "FAR" | "BCR" | "TOD" | "ESG" | "DAU" | "VTV" | "OK" | "MOU"
+            );
+            if !is_known_acronym {
+                let has_non_vi_letter = up.chars().any(|c| matches!(c, 'F' | 'J' | 'W' | 'Z'));
+                let has_non_vi_cluster = [
+                    "PR", "PL", "BR", "BL", "CR", "CL", "DR", "FL", "FR", "GL", "GR",
+                    "KL", "KR", "SC", "SH", "SK", "SL", "SM", "SN", "SP", "ST", "SW", "TW", "WR",
+                ]
+                .iter()
+                .any(|p| up.starts_with(p));
+                if has_non_vi_letter
+                    || has_non_vi_cluster
+                    || matches!(
+                        up.as_str(),
+                        "FOR" | "THE" | "AND" | "OF" | "TO" | "IN" | "ON" | "AT" | "BY" | "OR" | "AS" | "IS" | "IT" | "SO" | "SUB" | "ING" | "TION"
+                    )
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn map_whisper_lang(code: &str, fallback: &str) -> String {
+    let low = code.trim().to_lowercase();
+    let mapped = match low.as_str() {
         "vi" => "vie_Latn",
         "en" => "eng_Latn",
         "ko" => "kor_Hang",
         "ja" => "jpn_Jpan",
-        "zh" => "zho_Hans",
+        "zh" | "zh-cn" => "zho_Hans",
+        "zh-tw" | "zh-hk" => "zho_Hant",
         "th" => "tha_Thai",
         "fr" => "fra_Latn",
         "de" => "deu_Latn",
         "es" => "spa_Latn",
         "ru" => "rus_Cyrl",
-        _ => "eng_Latn",
-    }
-    .to_string()
+        "id" => "ind_Latn",
+        "km" => "khm_Khmr",
+        "lo" => "lao_Laoo",
+        "it" => "ita_Latn",
+        "pt" => "por_Latn",
+        "ar" => "arb_Arab",
+        "hi" => "hin_Deva",
+        _ => {
+            if !fallback.is_empty() && fallback != "auto" {
+                fallback
+            } else {
+                "vie_Latn"
+            }
+        }
+    };
+    mapped.to_string()
 }
 
 /// Real offline WAV benchmark using Pure Rust `sherpa-onnx` streaming Zipformer-30M or Whisper-Turbo.
@@ -623,7 +994,7 @@ mod tests {
                 if let Some(res) = s.get_result() {
                     let raw = res.lang.trim().to_string();
                     let mapped = if !raw.is_empty() {
-                        map_whisper_lang(&raw)
+                        map_whisper_lang(&raw, lang)
                     } else {
                         lang.clone()
                     };
@@ -648,6 +1019,31 @@ mod tests {
             raw_lang,
             mapped_lang,
         ))
+    }
+
+    #[test]
+    fn test_map_whisper_lang_covers_all_supported_languages() {
+        assert_eq!(map_whisper_lang("lo", "auto"), "lao_Laoo");
+        assert_eq!(map_whisper_lang("km", "auto"), "khm_Khmr");
+        assert_eq!(map_whisper_lang("id", "auto"), "ind_Latn");
+        assert_eq!(map_whisper_lang("ar", "auto"), "arb_Arab");
+        assert_eq!(map_whisper_lang("hi", "auto"), "hin_Deva");
+        assert_eq!(map_whisper_lang("it", "auto"), "ita_Latn");
+        assert_eq!(map_whisper_lang("pt", "auto"), "por_Latn");
+        // Unknown code respects session fallback instead of misclassifying as English
+        assert_eq!(map_whisper_lang("xx", "vie_Latn"), "vie_Latn");
+    }
+
+    #[test]
+    fn test_spurious_asr_noise_filters_trailing_hallucinations() {
+        assert!(is_spurious_asr_noise("FOR", "vie_Latn"));
+        assert!(is_spurious_asr_noise("PRE", "vie_Latn"));
+        assert!(is_spurious_asr_noise("  the ", "vie_Latn"));
+        assert!(is_spurious_asr_noise("...", "vie_Latn"));
+        assert!(!is_spurious_asr_noise("Cảm ơn", "vie_Latn"));
+        assert!(!is_spurious_asr_noise("BIM", "vie_Latn"));
+        assert!(!is_spurious_asr_noise("MOU", "vie_Latn"));
+        assert!(!is_spurious_asr_noise("FOR", "eng_Latn"));
     }
 
     #[test]
@@ -828,5 +1224,98 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn verify_all_6_school_asr_models() {
+        let models = DiscoveredModels::discover();
+        let cases: Vec<(&str, Option<&PathBuf>)> = vec![
+            ("zipformer-vi-70k", models.zipformer_vi_70k.as_ref()),
+            ("moonshine-en", models.moonshine_en.as_ref()),
+            ("moonshine-zh", models.moonshine_zh.as_ref()),
+            ("zipformer-fr", models.zipformer_fr.as_ref()),
+            ("moonshine-ja", models.moonshine_ja.as_ref()),
+            ("moonshine-ko", models.moonshine_ko.as_ref()),
+        ];
+        for (mode, dir_opt) in cases {
+            let dir = dir_opt.unwrap_or_else(|| panic!("Missing model dir for {mode}"));
+            let wav = dir.join("test_wavs").join("0.wav");
+            assert!(wav.is_file(), "Missing bundled test wav: {}", wav.display());
+            let mut engine = RustAsrEngine::load(mode, &models)
+                .unwrap_or_else(|e| panic!("Failed to load {mode}: {e}"));
+            let (audio_sec, decode_ms, rtf, transcript, _, _) =
+                decode_one_wav(&mut engine, mode, &wav)
+                    .unwrap_or_else(|e| panic!("Failed to decode {mode}: {e}"));
+            println!(
+                "ASR6_OK | {:<16} | audio={:.2}s | decode={:.1}ms | rtf={:.3} | {}",
+                mode, audio_sec, decode_ms, rtf, transcript
+            );
+            assert!(
+                !transcript.trim().is_empty(),
+                "{mode} returned empty transcript!"
+            );
+        }
+        // Also verify HybridViTwoPass loads cleanly (30M streaming + 68M 70k offline)
+        let _hybrid = RustAsrEngine::load("zipformer-vi", &models)
+            .expect("Failed to load HybridViTwoPass zipformer-vi");
+        println!("ASR6_OK | zipformer-vi     | Hybrid 2-Pass (30M Live + 68M 70k) loaded cleanly");
+    }
+
+    #[test]
+    fn test_bpe_hotword_encoder_and_zipformer70k_tokens() {
+        let sample_tokens = "<blk> 0\n<sos/eos> 1\n<unk> 2\n▁ĐẠI 10\n▁HỌC 11\n▁KIẾN 12\n▁TRÚC 13\n▁ĐÀ 14\n▁NẴNG 15\n▁CẮC 16\n▁CỚ 17\n";
+        let enc = BpeHotwordEncoder::from_tokens_str(sample_tokens);
+        assert_eq!(
+            enc.encode_phrase("Đại học Kiến trúc Đà Nẵng").as_deref(),
+            Some("▁ĐẠI ▁HỌC ▁KIẾN ▁TRÚC ▁ĐÀ ▁NẴNG")
+        );
+        assert_eq!(enc.encode_phrase("cắc cớ").as_deref(), Some("▁CẮC ▁CỚ"));
+        // Phrase with characters not present in vocab returns None safely
+        assert_eq!(enc.encode_phrase("XYZ123"), None);
+
+        // If real local Zipformer-70k model exists on disk, verify live hotword loading & decoding!
+        let models = DiscoveredModels::discover();
+        if let Some(dir_70k) = models.zipformer_vi_70k.as_ref() {
+            let real_enc = BpeHotwordEncoder::from_tokens_file(&dir_70k.join("tokens.txt"))
+                .expect("read real tokens.txt");
+            let defaults: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            let encoded = real_enc.encode_phrases(&defaults);
+            assert!(
+                encoded.lines().count() >= 15,
+                "Expected >= 15 valid encoded Vietnamese conference hotwords, got {}",
+                encoded.lines().count()
+            );
+            let wav = dir_70k.join("test_wavs").join("0.wav");
+            if wav.is_file() {
+                let mut eng = RustAsrEngine::load("zipformer-vi-70k", &models)
+                    .expect("load zipformer-vi-70k with modified_beam_search + hotwords");
+                let (_, decode_ms, rtf, transcript, _, _) =
+                    decode_one_wav(&mut eng, "zipformer-vi-70k", &wav)
+                        .expect("decode wav with hotwords");
+                assert!(!transcript.trim().is_empty());
+                assert!(rtf < 0.8, "Expected fast offline RTF < 0.8, got {rtf:.3} ({decode_ms:.1}ms)");
+            }
+        }
+    }
+
+    #[test]
+    fn test_collapse_cjk_interchar_spaces() {
+        assert_eq!(
+            collapse_cjk_interchar_spaces("仕 上 げ を し て そ れ で あ あ い う 石", "jpn_Jpan"),
+            "仕上げをしてそれでああいう石"
+        );
+        assert_eq!(
+            collapse_cjk_interchar_spaces("DAU AI 建 築 会 議", "jpn_Jpan"),
+            "DAU AI 建築会議"
+        );
+        // Korean Hangul preserves natural word spacing
+        assert_eq!(
+            collapse_cjk_interchar_spaces("다낭 건축대학교 국제 학술 회의", "kor_Hang"),
+            "다낭 건축대학교 국제 학술 회의"
+        );
     }
 }
