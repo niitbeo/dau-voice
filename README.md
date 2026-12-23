@@ -48,8 +48,9 @@ Hệ thống hỗ trợ tối ưu **6 ngôn ngữ đối tác trọng điểm** 
 - **🎙️ Thu âm linh hoạt tại chỗ & từ xa (`AudioWorkletNode`):**
   - Thu trực tiếp âm thanh loa hệ thống (**WASAPI Loopback** trên Windows / **CoreAudio** trên macOS) hoặc Micro bàn hội trường.
   - Thu từ xa qua trình duyệt Chrome (**Âm thanh Tab / YouTube** hoặc **Micro laptop**) bằng `AudioWorkletNode` chạy luồng audio riêng, không bị bóp khi chuyển tab.
-- **📦 Đóng gói gọn nhẹ, 0 DLL rời:**
-  - Bộ cài Windows NSIS [DAU-Voice-1.1.3-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) chỉ **14,66 MB** (nén LZMA), chạy ngay trên Windows 10/11 trắng mà không cần Python, Rust hay Visual C++ Redistributable.
+- **📦 Đóng gói gọn nhẹ, 0 DLL rời (2 phiên bản GPU & CPU-Universal):**
+  - **Bản GPU Vulkan** [DAU-Voice-1.1.3-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`14,66 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
+  - **Bản CPU-Universal** [DAU-Voice-1.1.3-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`10,05 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
 
 ---
 
@@ -147,10 +148,12 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 
 | Hạng mục đo đạc | Kết quả thực tế |
 |---|---|
-| Khởi động lạnh (Cold start) | **1,3 ms** |
-| RAM ở trạng thái chờ (Idle RSS) | **12,1 MB** |
-| Kích thước file lõi thực thi (0 DLL rời) | **74,9 MB** (bộ cài nén NSIS chỉ **14,65 MB**) |
-| Độ trễ dịch Offline Vulkan GPU (`Hy-MT3 Q8_0`) | **0,6 – 1,4 giây / câu** |
+| Khởi động lạnh (Cold start) | **1,1 – 1,3 ms** |
+| RAM ở trạng thái chờ (Idle RSS) | **10,9 – 12,1 MB** |
+| Kích thước lõi & bộ cài bản **GPU Vulkan** | Lõi **74,9 MB** → bộ cài NSIS **14,66 MB** (0 DLL rời) |
+| Kích thước lõi & bộ cài bản **CPU-Universal** | Lõi **31,87 MB** → bộ cài NSIS **10,05 MB** (**0 `vulkan-1.dll`**, 100% DLL gốc Windows) |
+| Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q8_0`) | **0,6 – 1,4 giây / câu** |
+| Độ trễ dịch trên bản **CPU-Universal** (không card rời) | **Hybrid Google Cloud: 0,17 – 0,27 giây/câu** (`0 MB` model dịch) · **100% Offline CPU (`Q8_0`): 4,2 – 4,6 giây/câu** (~2,0 GB RAM; dùng `Q4_K_M` ~1,1 GB nhanh hơn ~1,8–2 lần) |
 | Tải đồng thời **100 điện thoại WebSocket** (EN/JA/ZH/VI) | Kết nối trong **96 ms**, phát phụ đề đủ 100 máy trong **552 ms**, đúng **3 lượt dịch** (không nhân 100 lần) |
 | Kiểm thử **2 phòng song song** (Offline VI→EN+FR & Cloud VI→JA+KO) | **0% lẫn phụ đề**, mã PIN chủ tọa chặn `HTTP 403` chính xác |
 
@@ -160,13 +163,19 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 
 ### Cách 1: Cài đặt nhanh bằng file `.exe` (Khuyến nghị cho máy Windows)
 
-1. Tải file cài đặt **`DAU-Voice-1.1.3-x64-setup.exe`** tại trang [GitHub Releases](https://github.com/niitbeo/dau-voice/releases/latest).
+1. Tải đúng bản cài đặt tại trang [GitHub Releases](https://github.com/niitbeo/dau-voice/releases/latest):
+
+| Phiên bản | File cài đặt | Dung lượng | Dùng cho máy nào? |
+|---|---|---|---|
+| **GPU Vulkan** | **`DAU-Voice-1.1.3-x64-setup.exe`** | 14,66 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `0,6–1,4s/câu`). |
+| **CPU-Universal** | **`DAU-Voice-1.1.3-x64-CPU-setup.exe`** | 10,05 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; kết hợp **Hybrid Google Cloud** đạt `0,17–0,27s/câu`, hoặc chạy Offline CPU hoàn toàn). |
+
 2. Chạy bộ cài → `Next` → `Install` (không cần quyền Admin, mất ~5 giây).
-3. **Để chạy 100% Offline:** Chép thư mục `models\` (2,43 GB gồm 6 ngôn ngữ ở bảng trên) vào:
+3. **Để chạy 100% Offline:** Chép thư mục `models\` (2,43 GB gồm 6 ngôn ngữ ở bảng trên; với máy không card rời ưu tiên bản `Hy-MT3-1.8B-Q4_K_M.gguf` ~1,1 GB) vào:
    ```
    %USERPROFILE%\.cache\voicerecore\models\
    ```
-4. **Hoặc chạy Google Cloud Online (0 MB model):** Mở ứng dụng **DAU Voice** → bấm **Cài đặt** → dán **Google Cloud API Key** (đã bật *Cloud Translation API* & *Cloud Speech-to-Text API*) → bấm **Lưu khóa**.
+4. **Hoặc chạy Hybrid / Google Cloud (Khuyến nghị cho laptop hội trường không card rời):** Mở ứng dụng **DAU Voice** → bấm **Cài đặt** → dán **Google Cloud API Key** (đã bật *Cloud Translation API* — giữ nhận giọng nói Offline CPU `0đ` và dịch siêu nhanh `0,17–0,27s/câu` không cần tải 1,8 GB model dịch) → bấm **Lưu khóa**.
 
 ### Cách 2: Biên dịch từ mã nguồn
 

@@ -1,4 +1,5 @@
 /target/
+/target-cpu/
 **/*.rs.bk
 *.gguf
 *.onnx
