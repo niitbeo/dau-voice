@@ -1381,23 +1381,28 @@ pub fn clean_spoken_for_mt_with_ctx(text: &str, src_lang: &str, ai_domain_active
     }
 
     // 4. Collapse 1-word stutters (function/auxiliary words: 2+ -> 1)
-    //    AND universal Whisper hallucination repetition-loop guard (ANY identical word 3+ times in a row -> 1,
-    //    e.g. "integration integration integration..." -> "integration", while preserving 2-word VI reduplicatives!)
+    //    AND universal ASR hallucination repetition-loop guard (ANY identical word 3+ times in a row -> 1,
+    //    INCLUDING punctuated Moonshine/Whisper loops like "그렇죠? 그렇죠. 그렇죠. 그렇죠." -> "그렇죠?",
+    //    while strictly preserving genuine 2-word VI reduplicatives like "từ từ", "dần dần"!)
     let mut stage4: Vec<String> = Vec::with_capacity(stage3.len());
     let mut run_word = String::new();
     let mut run_len = 0usize;
     for tok in stage3 {
         let c_low = core_lower(&tok);
-        let prev_ends_punct = stage4.last().map(|p| ends_punct(p)).unwrap_or(false);
-        if !c_low.is_empty() && c_low == run_word && !prev_ends_punct {
+        if !c_low.is_empty() && c_low == run_word {
             run_len += 1;
         } else {
             run_word = c_low.clone();
             run_len = 1;
         }
         if run_len >= 3 {
-            // Whisper repetition loop (3+ identical tokens): collapse back to single occurrence
-            if run_len == 3 && stage4.len() >= 2 && core_lower(&stage4[stage4.len() - 1]) == c_low && core_lower(&stage4[stage4.len() - 2]) == c_low {
+            // ASR hallucination repetition loop (3+ identical tokens, with or without punctuation):
+            // collapse back to single first occurrence!
+            if run_len == 3
+                && stage4.len() >= 2
+                && core_lower(&stage4[stage4.len() - 1]) == c_low
+                && core_lower(&stage4[stage4.len() - 2]) == c_low
+            {
                 stage4.pop();
             }
             continue;
@@ -2783,10 +2788,14 @@ mod tests {
         assert_eq!(clean_spoken_for_mt("Enft giới chức giáo dục", "vie_Latn"), "Giới chức giáo dục");
         assert_eq!(clean_spoken_for_mt("Công nghệ NFT và blockchain", "vie_Latn"), "Công nghệ NFT và blockchain");
 
-        // 5. Whisper hallucination 3+ repetition loop collapsed while keeping 2-word VI reduplicatives
+        // 5. ASR hallucination 3+ repetition loop collapsed (both unpunctuated Whisper & punctuated Moonshine-KO!)
         assert_eq!(
             clean_spoken_for_mt("integration international integration integration integration integration integration", "vie_Latn"),
             "integration international integration"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("그렇죠? 그렇죠. 그렇죠. 그렇죠. 그렇죠. 그렇죠.", "kor_Hang"),
+            "그렇죠?"
         );
         assert_eq!(
             clean_spoken_for_mt("chúng ta phát triển từ từ và dần dần", "vie_Latn"),

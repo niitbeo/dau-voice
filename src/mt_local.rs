@@ -742,6 +742,46 @@ fn clean_mt_output(raw: &str) -> String {
     trimmed
 }
 
+/// Guard against 1.8B Hy-MT3 copying previous Vietnamese target translations verbatim
+/// when translating from CJK sources (`JA/KO/ZH -> VI`): omit bilingual `=> prev_mt` echo context
+/// for CJK source languages while preserving bilingual context for Latin/Vietnamese sources.
+fn sanitize_context_for_hymt(src_lang: &str, _tgt_lang: &str, context_prev: &[String]) -> Vec<String> {
+    if matches!(src_lang, "jpn_Jpan" | "kor_Hang" | "zho_Hans" | "zho_Hant") {
+        return Vec::new();
+    }
+    context_prev.to_vec()
+}
+
+/// Belt-and-suspenders post-guard: if local MT echoes a verbatim >=28-char tail from any
+/// previous target translation in `context_prev`, trim the echoed suffix cleanly.
+fn strip_context_echo(output: &str, context_prev: &[String]) -> String {
+    let mut best_cut: Option<usize> = None;
+    for item in context_prev {
+        let Some((_, prev_mt)) = item.split_once(" => ") else {
+            continue;
+        };
+        let pm = prev_mt.trim();
+        let pm_chars: Vec<char> = pm.chars().collect();
+        if pm_chars.len() < 28 {
+            continue;
+        }
+        let probe: String = pm_chars[..28].iter().collect();
+        if let Some(pos) = output.find(&probe) {
+            if pos >= 12 {
+                best_cut = Some(best_cut.map(|c| c.min(pos)).unwrap_or(pos));
+            }
+        }
+    }
+    if let Some(cut) = best_cut {
+        output[..cut]
+            .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '—' | '-'))
+            .trim()
+            .to_string()
+    } else {
+        output.to_string()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_metal_translation(
     flavor: MetalMtFlavor,
@@ -773,10 +813,11 @@ fn run_metal_translation(
 
     let t0 = Instant::now();
     ctx.clear_kv_cache();
+    let safe_ctx = sanitize_context_for_hymt(src_lang, tgt_lang, context_prev);
     let prompt = match flavor {
         MetalMtFlavor::GemmaX2 => build_gemmax2_prompt(clean, src_lang, tgt_lang),
         MetalMtFlavor::HyMt2 | MetalMtFlavor::HyMt3 | MetalMtFlavor::HyMt7B => {
-            build_hymt2_prompt(clean, tgt_lang, glossary, context_prev, domain_hint)
+            build_hymt2_prompt(clean, tgt_lang, glossary, &safe_ctx, domain_hint)
         }
     };
     let vocab = model.vocab();
@@ -851,7 +892,8 @@ fn run_metal_translation(
         }
 
         let piece = vocab.token_to_piece(token, false, None);
-        if matches!(flavor, MetalMtFlavor::GemmaX2) {
+        // Stop on newline for single-line spoken utterances across ALL flavors (prevents multi-paragraph context echo!)
+        if matches!(flavor, MetalMtFlavor::GemmaX2) || !clean.contains('\n') {
             let has_content_so_far = raw_bytes.iter().any(|&b| !b.is_ascii_whitespace());
             if has_content_so_far && piece.iter().any(|&b| b == b'\n' || b == b'\r') {
                 if let Some(pos) = piece.iter().position(|&b| b == b'\n' || b == b'\r') {
@@ -909,7 +951,7 @@ fn run_metal_translation(
         0.0
     };
     let raw_text = String::from_utf8_lossy(&raw_bytes).to_string();
-    let translation = clean_mt_output(&raw_text);
+    let translation = strip_context_echo(&clean_mt_output(&raw_text), context_prev);
 
     Ok(MetalTranslationResult {
         translation,
@@ -930,7 +972,30 @@ pub fn metal_supports_lang(code: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_gemmax2_prompt, build_hymt2_prompt, metal_supports_lang, MetalMtFlavor};
+    use super::{
+        build_gemmax2_prompt, build_hymt2_prompt, metal_supports_lang, sanitize_context_for_hymt,
+        strip_context_echo, MetalMtFlavor,
+    };
+
+    #[test]
+    fn test_cjk_to_vi_context_echo_guard() {
+        let ctx = vec![
+            "共有したり => cứ mỗi lần gặp những khoảnh khắc như vậy, tôi cũng thấy rằng đây đúng là điều rất quan trọng".to_string(),
+        ];
+        // CJK sources must drop bilingual target-echo context to prevent 1.8B verbatim copy
+        assert!(sanitize_context_for_hymt("jpn_Jpan", "vie_Latn", &ctx).is_empty());
+        assert!(sanitize_context_for_hymt("kor_Hang", "vie_Latn", &ctx).is_empty());
+        assert!(sanitize_context_for_hymt("zho_Hans", "vie_Latn", &ctx).is_empty());
+        // Vietnamese -> English keeps full bilingual context
+        assert_eq!(sanitize_context_for_hymt("vie_Latn", "eng_Latn", &ctx).len(), 1);
+
+        // Post-guard strips verbatim tail echoed from previous translation
+        let echoed = "Như tôi đã nói, việc tạo ra khu phố đó cũng là công việc của tôi, cứ mỗi lần gặp những khoảnh khắc như vậy, tôi cũng thấy rằng đây đúng là điều rất quan trọng";
+        assert_eq!(
+            strip_context_echo(echoed, &ctx),
+            "Như tôi đã nói, việc tạo ra khu phố đó cũng là công việc của tôi"
+        );
+    }
 
     #[test]
     fn test_metal_supports_lang_guards_lao_and_khmer() {
