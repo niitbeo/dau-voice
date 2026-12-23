@@ -445,14 +445,82 @@ const SAFE_2WORD_COMPOUND_ENDINGS: &[(&str, &str)] = &[
     ("cuối", "cùng"),
 ];
 
+/// Inseparable 2-syllable Vietnamese verbs, nouns, and relative/interrogative phrases
+/// that MUST NEVER be split right down the middle across a clause cut
+/// (prevents VTV24 splits like `"...tiếp | cận"`, `"...chứng | minh"`, `"...tìm | cách"`, `"...như thế | nào"`).
+const INSEPARABLE_VI_COMPOUNDS: &[(&str, &str)] = &[
+    ("tiếp", "cận"), ("tiếp", "tục"), ("tiếp", "nhận"), ("tiếp", "thu"), ("tiếp", "xúc"),
+    ("chứng", "minh"), ("chứng", "tỏ"), ("chứng", "nhận"),
+    ("tìm", "cách"), ("tìm", "hiểu"), ("tìm", "kiếm"), ("tìm", "ra"),
+    ("khai", "thác"), ("khai", "triển"), ("khai", "mạc"),
+    ("giáo", "viên"), ("giáo", "dục"), ("học", "sinh"), ("sinh", "viên"), ("giảng", "viên"),
+    ("nghiên", "cứu"), ("sử", "dụng"), ("ứng", "dụng"), ("áp", "dụng"), ("tác", "dụng"),
+    ("phát", "triển"), ("phát", "hiện"), ("phát", "biểu"),
+    ("thực", "hiện"), ("thực", "tế"), ("thực", "tiễn"),
+    ("giải", "quyết"), ("giải", "thích"), ("giải", "pháp"),
+    ("xác", "định"), ("quyết", "định"), ("khẳng", "định"), ("nhận", "định"), ("ổn", "định"),
+    ("thế", "nào"), ("như", "thế"), ("bao", "nhiêu"), ("tại", "sao"), ("làm", "sao"),
+    ("cách", "mà"), ("điều", "mà"), ("thứ", "mà"), ("người", "mà"), ("nơi", "mà"),
+    ("tư", "duy"), ("công", "nghệ"), ("kỹ", "năng"), ("kỹ", "thuật"),
+    ("kiến", "trúc"), ("quy", "hoạch"), ("xây", "dựng"), ("đô", "thị"), ("bền", "vững"),
+    ("trí", "tuệ"), ("nhân", "tạo"), ("tạo", "sinh"),
+    ("tương", "tác"), ("cộng", "tác"), ("hợp", "tác"),
+    ("đánh", "giá"), ("phân", "tích"), ("tổng", "hợp"), ("thiết", "kế"),
+    ("điều", "khiển"), ("điều", "chỉnh"),
+    ("khả", "năng"), ("vai", "trò"), ("ranh", "giới"), ("nền", "tảng"),
+    ("chính", "sách"), ("bối", "cảnh"), ("vấn", "đề"), ("lĩnh", "vực"),
+    ("phương", "pháp"), ("chương", "trình"), ("trải", "nghiệm"),
+    ("kết", "quả"), ("hiệu", "quả"), ("chất", "lượng"),
+    ("hướng", "dẫn"), ("quản", "lý"), ("đào", "tạo"), ("giảng", "dạy"), ("học", "tập"),
+    ("thay", "vì"), ("ngoài", "ra"), ("trong", "khi"), ("cho", "nên"), ("bởi", "vì"), ("tức", "là"),
+];
+
+/// Returns true if a finalized chunk ends on a dangling classifier/preposition/conjunction
+/// (e.g. `"...dưới sự hướng dẫn của"`, `"...và có những cái"`) so the offline ASR commit loop
+/// can briefly wait & merge the next spoken fragment into one complete sentence.
+pub fn ends_with_dangling_tail(text: &str) -> bool {
+    let words: Vec<String> = text.split_whitespace().map(|s| s.to_string()).collect();
+    if words.len() < 3 {
+        return false;
+    }
+    let last_raw = &words[words.len() - 1];
+    if ends_sentence(last_raw) {
+        return false;
+    }
+    let last = normalize_token(last_raw);
+    let prev = normalize_token(&words[words.len() - 2]);
+    if SAFE_2WORD_COMPOUND_ENDINGS
+        .iter()
+        .any(|&(a, b)| a == prev && b == last)
+    {
+        return false;
+    }
+    DANGLING_TAIL_1WORD.contains(&last.as_str())
+        || DANGLING_TAIL_2WORD
+            .iter()
+            .any(|&(a, b)| a == prev && b == last)
+}
+
 /// Backtrack a candidate clause cut past any dangling classifiers/prepositions/determiners
-/// so noun phrases stay intact and never produce truncated translations!
+/// AND inseparable 2-syllable Vietnamese compounds so noun/verb phrases stay 100% intact!
 fn avoid_dangling_tail(rem: &[String], candidate: usize, min_keep: usize) -> usize {
     let mut cut = candidate.min(rem.len());
     let floor = min_keep.min(cut);
     let mut steps = 0usize;
-    while cut > floor && steps < 6 {
+    while cut > floor && steps < 8 {
         let last = normalize_token(&rem[cut - 1]);
+        // Never split an inseparable 2-syllable Vietnamese compound across the cut boundary!
+        let splits_compound = cut < rem.len() && {
+            let next = normalize_token(&rem[cut]);
+            INSEPARABLE_VI_COMPOUNDS
+                .iter()
+                .any(|&(a, b)| a == last && b == next)
+        };
+        if splits_compound {
+            cut -= 1;
+            steps += 1;
+            continue;
+        }
         let is_safe_compound = cut >= 2 && {
             let prev = normalize_token(&rem[cut - 2]);
             SAFE_2WORD_COMPOUND_ENDINGS
@@ -899,5 +967,25 @@ mod tests {
             "Clause must NOT end on dangling word '{last}': {}",
             step.to_commit[0]
         );
+    }
+
+    #[test]
+    fn test_clause_committer_never_splits_vi_2syllable_compounds() {
+        // Real VTV24 sentence where fallback cut previously split "chứng | minh" and "tìm | cách"
+        let words: Vec<String> = "mà còn là điều cần thiết chúng tôi không nhìn nhận vấn đề như vậy tôi vẫn chưa thấy một nghiên cứu nào chứng minh rằng AI có lợi cho học sinh tiểu học"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let idx_chung = words.iter().position(|w| w == "chứng").unwrap();
+        assert_eq!(words[idx_chung + 1], "minh");
+        let safe_cut = avoid_dangling_tail(&words, idx_chung + 1, 14);
+        assert_ne!(safe_cut, idx_chung + 1, "Must NOT split 'chứng | minh'!");
+        assert_eq!(words[safe_cut], "chứng", "Entire compound 'chứng minh' must move together to next clause");
+
+        // Real VTV24 dangling endpoint detection ("...dưới sự hướng dẫn của", "...có những cái")
+        assert!(ends_with_dangling_tail("ngoài ra học sinh cũng được phép sử dụng AI dưới sự hướng dẫn của"));
+        assert!(ends_with_dangling_tail("đó là một quyết định tương đối thận trọng và có những cái"));
+        assert!(!ends_with_dangling_tail("học sinh sử dụng AI dưới sự hướng dẫn của giáo viên"));
+        assert!(!ends_with_dangling_tail("giải quyết công việc hiện tại"));
     }
 }

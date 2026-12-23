@@ -899,7 +899,8 @@ pub fn normalize_vi_caps(text: &str) -> String {
     let upper_count = letters.iter().filter(|c| c.is_uppercase()).count();
     let is_all_caps = (upper_count as f64 / letters.len() as f64) >= 0.85;
     if !is_all_caps {
-        return trimmed.to_string();
+        // Even on mixed-case Zipformer text, always collapse spaced "a i" / "A I" -> "AI"
+        return replace_case_insensitive_whole(trimmed, "a i", "AI");
     }
 
     let raw_words: Vec<&str> = trimmed.split_whitespace().collect();
@@ -935,7 +936,8 @@ pub fn normalize_vi_caps(text: &str) -> String {
                 let direct_tech_neighbor = matches!(
                     prev_low.as_str(),
                     "công" | "nghệ" | "thời" | "đại" | "kỷ" | "nguyên" | "mô" | "hình"
-                        | "công cụ" | "trợ" | "lý" | "hội" | "nghị" | "ứng" | "dụng" | "bởi"
+                        | "cụ" | "trợ" | "lý" | "hội" | "nghị" | "ứng" | "dụng" | "bởi"
+                        | "dùng" | "sử" | "học" | "dạy" | "về" | "tạo" | "của"
                 ) || matches!(
                     next_low.as_str(),
                     "và" | "tạo" | "đang" | "giúp" | "trong" | "cho" | "tại"
@@ -951,6 +953,7 @@ pub fn normalize_vi_caps(text: &str) -> String {
         })
         .collect();
     let mut s = lowered_words.join(" ");
+    s = replace_case_insensitive_whole(&s, "a i", "AI");
 
     for (needle, replacement) in PROPER_CASE_WORDS {
         s = replace_case_insensitive_whole(&s, needle, replacement);
@@ -998,20 +1001,67 @@ const VI_FILLER_A_BEFORE_NEXT: &[&str] = &[
 
 const VI_ASIA_PREV: &[&str] = &["châu", "nam", "đông", "tây", "bắc", "trung"];
 
+/// Detect phonotactically impossible non-Vietnamese voice-over ASR garbage tokens
+/// (e.g. `"Enft"` from English TV voice-over bleed into Vietnamese Zipformer)
+/// while strictly preserving valid acronyms (`NFT`, `PDF`, `GPU`) and real English words.
+fn is_vi_asr_consonant_garbage(tok: &str) -> bool {
+    let core = tok.trim_matches(|c: char| !c.is_alphanumeric());
+    let len = core.len();
+    if !(3..=6).contains(&len) || !core.is_ascii() || !core.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    // Never touch intentional all-caps acronyms (e.g. "NFT", "PDF", "GPU", "HTTP")
+    if core.chars().all(|c| c.is_ascii_uppercase()) {
+        return false;
+    }
+    let low = core.to_ascii_lowercase();
+    let has_non_vi_letter = low.contains('f') || low.contains('j') || low.contains('w') || low.contains('z');
+    if !has_non_vi_letter {
+        return false;
+    }
+    // Check for 3+ consecutive ASCII consonants involving f/j/w/z (e.g. "enft", "efnt", "zft")
+    let bytes = low.as_bytes();
+    let is_vowel = |b: u8| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y');
+    let mut run = 0usize;
+    let mut max_run = 0usize;
+    for &b in bytes {
+        if !is_vowel(b) {
+            run += 1;
+            max_run = max_run.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    max_run >= 3
+        && !matches!(
+            low.as_str(),
+            "world" | "first" | "shift" | "draft" | "swift" | "craft" | "trust" | "smart" | "start" | "watch" | "match" | "fetch" | "patch" | "batch" | "front" | "print" | "light" | "right" | "night" | "fight" | "might" | "sight" | "tight" | "eight" | "worth" | "forth" | "north" | "south" | "month" | "depth" | "width" | "fifth" | "sixth" | "build" | "field" | "yield" | "child" | "found" | "sound" | "round" | "bound" | "point" | "joint" | "works" | "words" | "forms" | "films" | "flows" | "shows" | "knows" | "grows" | "draws" | "views" | "tools" | "files"
+        )
+}
+
 /// High-precision spoken disfluency & conference ASR cleaner (Tongyi Tingwu style).
 /// Removes pure hesitation fillers ("ờ", "ừm", mid-clause colloquial "á"), collapses spoken
 /// stutters ("đã đã" -> "đã", "những cái câu những câu" -> "những câu", 2-word stutters),
-/// and repairs common conference brand/homophone errors BEFORE sending to Hy-MT3.
+/// repairs spaced `"a i"` / contextual `"ai"` -> `"AI"`, strips voice-over consonant garbage,
+/// and fixes common conference brand/homophone errors BEFORE sending to Hy-MT3 / Google Cloud.
 /// Preserves genuine Vietnamese reduplicatives ("từ từ", "dần dần", "ngày ngày", "Châu Á").
 pub fn clean_spoken_for_mt(text: &str, src_lang: &str) -> String {
+    clean_spoken_for_mt_with_ctx(text, src_lang, false)
+}
+
+pub fn clean_spoken_for_mt_with_ctx(text: &str, src_lang: &str, ai_domain_active: bool) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return String::new();
     }
 
+    let is_vi = src_lang == "vie_Latn" || src_lang == "auto";
+    let is_en = src_lang == "eng_Latn";
+
     let mut s = trimmed.to_string();
-    // 1. Safe high-precision conference ASR brand & homophone repairs
+    // 1. Safe high-precision conference ASR brand, acronym & homophone repairs
     for (wrong, right) in [
+        ("a i", "AI"),
         ("cha gbt", "ChatGPT"),
         ("chat gbt", "ChatGPT"),
         ("chát gbt", "ChatGPT"),
@@ -1029,8 +1079,34 @@ pub fn clean_spoken_for_mt(text: &str, src_lang: &str) -> String {
         s = replace_case_insensitive_whole(&s, wrong, right);
     }
 
-    let is_vi = src_lang == "vie_Latn" || src_lang == "auto";
-    let is_en = src_lang == "eng_Latn";
+    if is_vi {
+        // High-precision unambiguous Vietnamese phrases where "ai" means Artificial Intelligence
+        for (wrong, right) in [
+            ("dạy và học ai", "dạy và học AI"),
+            ("dạy học ai", "dạy học AI"),
+            ("học ai như", "học AI như"),
+            ("dùng ai", "dùng AI"),
+            ("sử dụng ai", "sử dụng AI"),
+            ("ứng dụng ai", "ứng dụng AI"),
+            ("công cụ ai", "công cụ AI"),
+            ("mô hình ai", "mô hình AI"),
+            ("trợ lý ai", "trợ lý AI"),
+            ("ai tạo sinh", "AI tạo sinh"),
+            ("học về ai", "học về AI"),
+            ("nghiên cứu về ai", "nghiên cứu về AI"),
+            ("nhiều năm về ai", "nhiều năm về AI"),
+            ("vai trò phù hợp của ai", "vai trò phù hợp của AI"),
+            ("vai trò của ai trong", "vai trò của AI trong"),
+            ("ai trong giáo dục", "AI trong giáo dục"),
+            ("ai trong giảng dạy", "AI trong giảng dạy"),
+            ("ai trong kiến trúc", "AI trong kiến trúc"),
+            ("ai trong xây dựng", "AI trong xây dựng"),
+            ("ai trong thiết kế", "AI trong thiết kế"),
+            ("ai trong y tế", "AI trong y tế"),
+        ] {
+            s = replace_case_insensitive_whole(&s, wrong, right);
+        }
+    }
 
     let raw_tokens: Vec<&str> = s.split_whitespace().collect();
     if raw_tokens.len() < 2 {
@@ -1048,14 +1124,49 @@ pub fn clean_spoken_for_mt(text: &str, src_lang: &str) -> String {
             .unwrap_or(false)
     };
 
-    // 2. Strip pure hesitation fillers & mid-clause colloquial Vietnamese "á"
+    // Detect if this sentence itself or the active session is discussing AI / tech
+    let s_low = s.to_lowercase();
+    let sentence_has_ai_ctx = ai_domain_active
+        || s_low.contains("trí tuệ nhân tạo")
+        || s_low.contains("công nghệ")
+        || s_low.contains("mô hình")
+        || s_low.contains("chatgpt")
+        || s_low.contains("tạo sinh")
+        || s_low.contains("thuật toán")
+        || s.split_whitespace().any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == "AI");
+
+    // 2. Strip pure hesitation fillers, voice-over consonant garbage, & upgrade session-contextual "ai" -> "AI"
     let mut filtered: Vec<String> = Vec::with_capacity(raw_tokens.len());
     for i in 0..raw_tokens.len() {
         let tok = raw_tokens[i];
         let low = core_lower(tok);
         if is_vi {
+            if is_vi_asr_consonant_garbage(tok) {
+                continue;
+            }
             if matches!(low.as_str(), "ờ" | "ờm" | "ừm" | "ưm" | "ơ" | "ờ" | "ừm") {
                 continue;
+            }
+            // Session-contextual Vietnamese "ai" -> "AI" (strictly guards against human pronoun "ai")
+            if sentence_has_ai_ctx && low == "ai" && tok != "AI" {
+                let prev_low = if i > 0 { core_lower(raw_tokens[i - 1]) } else { String::new() };
+                let next_low = if i + 1 < raw_tokens.len() { core_lower(raw_tokens[i + 1]) } else { String::new() };
+                let prev_is_ai_prep = matches!(
+                    prev_low.as_str(),
+                    "về" | "học" | "dạy" | "dùng" | "dụng" | "là" | "của" | "với" | "cho"
+                        | "từ" | "bằng" | "nhờ" | "hay" | "và" | "cụ" | "hình" | "lý"
+                );
+                let next_is_pronoun_pred = matches!(
+                    next_low.as_str(),
+                    "cũng" | "đó" | "đây" | "vậy" | "thế" | "nhỉ" | "nữa" | "đâu" | "ngờ"
+                        | "mà" | "biết" | "nói" | "làm" | "đi" | "tới" | "đến" | "muốn"
+                        | "thích" | "yêu" | "hỏi" | "gọi" | "bảo" | "bị" | "được" | "người"
+                );
+                if prev_is_ai_prep && !next_is_pronoun_pred {
+                    let upgraded = tok.replace("ai", "AI").replace("Ai", "AI");
+                    filtered.push(upgraded);
+                    continue;
+                }
             }
             // Strip colloquial filler particle "á" (strictly lowercase, never "Châu Á" / "Đông Nam Á" / "Á quân")
             if tok == "á" && i > 0 && i + 1 < raw_tokens.len() {
@@ -2452,5 +2563,47 @@ mod tests {
             true,
         );
         assert!(!ok_cjk);
+    }
+
+    #[test]
+    fn test_vtv24_ai_caps_and_voiceover_noise_repairs() {
+        // 1. Spaced "a i" -> "AI" (both mixed-case and ALL CAPS Zipformer output)
+        assert_eq!(
+            normalize_vi_caps("trước đây chúng ta dùng a i một cách bị động"),
+            "trước đây chúng ta dùng AI một cách bị động"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("trước đây chúng ta dùng a i một cách bị động", "vie_Latn"),
+            "trước đây chúng ta dùng AI một cách bị động"
+        );
+
+        // 2. Unambiguous Vietnamese AI discussion phrases (even without domain lock)
+        assert_eq!(
+            clean_spoken_for_mt("trước khi thảo luận về chủ đề dạy và học ai như thế nào", "vie_Latn"),
+            "trước khi thảo luận về chủ đề dạy và học AI như thế nào"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("xác định vai trò phù hợp của ai trong giáo dục", "vie_Latn"),
+            "xác định vai trò phù hợp của AI trong giáo dục"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("một người đã nghiên cứu rất là nhiều năm về ai thì anh nghĩ thế nào", "vie_Latn"),
+            "một người đã nghiên cứu rất là nhiều năm về AI thì anh nghĩ thế nào"
+        );
+
+        // 3. Session-contextual "ai" -> "AI" vs preserving human pronoun "ai"
+        assert_eq!(
+            clean_spoken_for_mt_with_ctx("những thứ mình đang sử dụng đấy là ai còn bây giờ", "vie_Latn", true),
+            "những thứ mình đang sử dụng đấy là AI còn bây giờ"
+        );
+        // Human pronoun "ai" MUST NEVER be turned into "AI" even inside an AI seminar!
+        assert_eq!(
+            clean_spoken_for_mt_with_ctx("không ai biết anh ấy yêu ai cũng được", "vie_Latn", true),
+            "không ai biết anh ấy yêu ai cũng được"
+        );
+
+        // 4. Voice-over consonant-soup garbage ("Enft") stripped while keeping acronyms ("NFT")
+        assert_eq!(clean_spoken_for_mt("Enft giới chức giáo dục", "vie_Latn"), "Giới chức giáo dục");
+        assert_eq!(clean_spoken_for_mt("Công nghệ NFT và blockchain", "vie_Latn"), "Công nghệ NFT và blockchain");
     }
 }

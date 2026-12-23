@@ -6,9 +6,11 @@ use crate::config::{detect_lan_ip, DiscoveredModels, SharedCloudConfig, SharedGl
 use crate::google_stt::{start_google_grpc_stream, GoogleGrpcHandle, GoogleStreamEvent};
 use crate::mt_cloud::CloudTranslator;
 use crate::mt_local::{infer_flavor_from_path, MetalMtEngine, MetalMtFlavor, MtPriority};
-use crate::refiner::{clean_spoken_for_mt, normalize_vi_caps, ScientificRefiner, SessionBrain};
+use crate::refiner::{
+    clean_spoken_for_mt_with_ctx, normalize_vi_caps, ScientificRefiner, SessionBrain,
+};
 use crate::soniox_asr::{start_soniox_stream, SonioxEvent, SonioxHandle};
-use crate::stabilizer::{ClauseCommitter, PrefixStabilizer};
+use crate::stabilizer::{ends_with_dangling_tail, ClauseCommitter, PrefixStabilizer};
 use crate::usage::ApiUsageTracker;
 use anyhow::{anyhow, Result};
 use serde::Serialize;
@@ -643,15 +645,6 @@ impl AppState {
         let mt_mode = mt_mode_override.unwrap_or(settings.mt_mode);
         let entry_id = self.next_entry_id.fetch_add(1, Ordering::Relaxed);
 
-        // Normalize ALL-CAPS Zipformer output + remove spoken stutters/fillers/brand ASR typos
-        let norm_src = normalize_vi_caps(&raw_clean);
-        let cleaned_spoken = clean_spoken_for_mt(&norm_src, &src_lang);
-        let clean = if cleaned_spoken.trim().is_empty() {
-            norm_src
-        } else {
-            cleaned_spoken
-        };
-
         // Grab last 4 source sentences for discourse context + last 2 bilingual (src => mt) pairs for Pass-1
         let (ctx_prev, pass1_ctx): (Vec<String>, Vec<String>) = {
             let hist = self.history.read().await;
@@ -690,6 +683,28 @@ impl AppState {
                 .rev()
                 .collect();
             (src_only, bilingual)
+        };
+
+        // Detect whether this conference session is currently discussing AI/CS
+        let ai_domain_active = {
+            let b = self.brain.lock().await;
+            b.domain_id == "ai_computing"
+                || b.detected_domain.contains("Trí tuệ Nhân tạo")
+                || ctx_prev.iter().any(|s| {
+                    let low = s.to_lowercase();
+                    low.contains("trí tuệ nhân tạo")
+                        || s.split_whitespace()
+                            .any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == "AI")
+                })
+        };
+
+        // Normalize ALL-CAPS Zipformer output + remove spoken stutters/fillers/AI-homophone/voice-over typos
+        let norm_src = normalize_vi_caps(&raw_clean);
+        let cleaned_spoken = clean_spoken_for_mt_with_ctx(&norm_src, &src_lang, ai_domain_active);
+        let clean = if cleaned_spoken.trim().is_empty() {
+            norm_src
+        } else {
+            cleaned_spoken
         };
 
         let start_ev = serde_json::json!({
@@ -2282,11 +2297,75 @@ impl AppState {
         let mt_stab_commit = mt_stab.clone();
         let extra_stabs_commit = extra_mt_stabs.clone();
         let off_commit_task = tokio::spawn(async move {
-            while let Some((txt, det, tl, asr_ms)) = off_commit_rx.recv().await {
+            let mut pending: Option<(String, String, String, f64)> = None;
+            loop {
+                let next_item = if pending.is_some() {
+                    match tokio::time::timeout(
+                        std::time::Duration::from_millis(1600),
+                        off_commit_rx.recv(),
+                    )
+                    .await
+                    {
+                        Ok(Some(item)) => Some(item),
+                        Ok(None) => None,
+                        Err(_) => {
+                            if let Some((txt, det, tl, asr_ms)) = pending.take() {
+                                mt_stab_commit.lock().await.reset();
+                                extra_stabs_commit.lock().await.clear();
+                                if let Err(e) = st_off_commit
+                                    .translate_and_publish(txt, Some(det), Some(tl), None, asr_ms)
+                                    .await
+                                {
+                                    tracing::warn!("Offline ASR commit translate error: {e}");
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                } else {
+                    off_commit_rx.recv().await
+                };
+
+                let Some((txt, det, tl, asr_ms)) = next_item else {
+                    if let Some((p_txt, p_det, p_tl, p_asr)) = pending.take() {
+                        let _ = st_off_commit
+                            .translate_and_publish(p_txt, Some(p_det), Some(p_tl), None, p_asr)
+                            .await;
+                    }
+                    break;
+                };
+
+                let (merged_txt, merged_det, merged_tl, merged_asr) =
+                    if let Some((p_txt, p_det, p_tl, p_asr)) = pending.take() {
+                        if p_det == det && p_tl == tl {
+                            (format!("{p_txt} {txt}"), det, tl, p_asr.max(asr_ms))
+                        } else {
+                            let _ = st_off_commit
+                                .translate_and_publish(p_txt, Some(p_det), Some(p_tl), None, p_asr)
+                                .await;
+                            (txt, det, tl, asr_ms)
+                        }
+                    } else {
+                        (txt, det, tl, asr_ms)
+                    };
+
+                // If speaker briefly paused on a dangling preposition/classifier ("...hướng dẫn của"),
+                // wait up to 1.6s to merge the immediately following noun phrase into one intact sentence!
+                if merged_txt.split_whitespace().count() <= 34 && ends_with_dangling_tail(&merged_txt) {
+                    pending = Some((merged_txt, merged_det, merged_tl, merged_asr));
+                    continue;
+                }
+
                 mt_stab_commit.lock().await.reset();
                 extra_stabs_commit.lock().await.clear();
                 if let Err(e) = st_off_commit
-                    .translate_and_publish(txt, Some(det), Some(tl), None, asr_ms)
+                    .translate_and_publish(
+                        merged_txt,
+                        Some(merged_det),
+                        Some(merged_tl),
+                        None,
+                        merged_asr,
+                    )
                     .await
                 {
                     tracing::warn!("Offline ASR commit translate error: {e}");
@@ -3189,6 +3268,7 @@ impl RoomManager {
         false
     }
 
+    #[allow(dead_code)]
     pub async fn total_audience(&self) -> usize {
         let rooms: Vec<Arc<AppState>> = self.rooms.read().await.values().cloned().collect();
         let mut total = 0usize;
