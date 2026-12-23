@@ -11,7 +11,7 @@
 [![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20(.exe)-24C8DB?logo=tauri)](https://tauri.app/)
 [![Vulkan GPU](https://img.shields.io/badge/Inference-Vulkan%20%7C%20Metal%20%7C%20CPU-7C3AED)](#tối-ưu-phần-cứng--hiệu-năng)
 [![Multi-Room](https://img.shields.io/badge/Architecture-Multi--Room%20(24%20phòng)-10B981)](#kiến-trúc-đa-phòng-multi-room)
-[![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.1%20(14.7%20MB)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
+[![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.2%20(14.7%20MB)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
 
 [Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng nổi bật](#-tính-năng-nổi-bật) · [Giao diện thực tế](#-giao-diện-thực-tế) · [Bộ Model AI](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-2026) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
 
@@ -49,7 +49,7 @@ Hệ thống hỗ trợ tối ưu **6 ngôn ngữ đối tác trọng điểm** 
   - Thu trực tiếp âm thanh loa hệ thống (**WASAPI Loopback** trên Windows / **CoreAudio** trên macOS) hoặc Micro bàn hội trường.
   - Thu từ xa qua trình duyệt Chrome (**Âm thanh Tab / YouTube** hoặc **Micro laptop**) bằng `AudioWorkletNode` chạy luồng audio riêng, không bị bóp khi chuyển tab.
 - **📦 Đóng gói gọn nhẹ, 0 DLL rời:**
-  - Bộ cài Windows NSIS [DAU-Voice-1.1.1-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) chỉ **~14,7 MB** (nén LZMA), chạy ngay trên Windows 10/11 trắng mà không cần Python, Rust hay Visual C++ Redistributable.
+  - Bộ cài Windows NSIS [DAU-Voice-1.1.2-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) chỉ **14,66 MB** (nén LZMA), chạy ngay trên Windows 10/11 trắng mà không cần Python, Rust hay Visual C++ Redistributable.
 
 ---
 
@@ -160,7 +160,7 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 
 ### Cách 1: Cài đặt nhanh bằng file `.exe` (Khuyến nghị cho máy Windows)
 
-1. Tải file cài đặt **`DAU-Voice-1.1.1-x64-setup.exe`** tại trang [GitHub Releases](https://github.com/niitbeo/dau-voice/releases/latest).
+1. Tải file cài đặt **`DAU-Voice-1.1.2-x64-setup.exe`** tại trang [GitHub Releases](https://github.com/niitbeo/dau-voice/releases/latest).
 2. Chạy bộ cài → `Next` → `Install` (không cần quyền Admin, mất ~5 giây).
 3. **Để chạy 100% Offline:** Chép thư mục `models\` (2,43 GB gồm 6 ngôn ngữ ở bảng trên) vào:
    ```
@@ -206,7 +206,7 @@ cd desktop-tauri
 npm install
 npx tauri build --bundles nsis
 ```
-File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_1.1.1_x64-setup.exe`.
+File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_1.1.2_x64-setup.exe`.
 
 ### Chia sẻ ra Internet cho các phòng khác (Cloudflare Tunnel)
 Để laptop ở các hội trường khác hoặc điện thoại 4G truy cập được Server trung tâm mà không cần mở port modem:

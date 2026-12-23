@@ -1045,6 +1045,163 @@ fn is_vi_asr_consonant_garbage(tok: &str) -> bool {
 /// repairs spaced `"a i"` / contextual `"ai"` -> `"AI"`, strips voice-over consonant garbage,
 /// and fixes common conference brand/homophone errors BEFORE sending to Hy-MT3 / Google Cloud.
 /// Preserves genuine Vietnamese reduplicatives ("từ từ", "dần dần", "ngày ngày", "Châu Á").
+fn parse_vi_digit(w: &str) -> Option<u32> {
+    match w {
+        "không" => Some(0),
+        "một" | "mốt" => Some(1),
+        "hai" => Some(2),
+        "ba" => Some(3),
+        "bốn" | "tư" => Some(4),
+        "năm" | "lăm" => Some(5),
+        "sáu" => Some(6),
+        "bảy" | "bẩy" => Some(7),
+        "tám" => Some(8),
+        "chín" => Some(9),
+        _ => None,
+    }
+}
+
+/// Convert spoken Vietnamese 4-digit calendar years (1900–2099) into crisp Arabic numerals
+/// so small 1.8B offline models NEVER misread Northern Vietnamese `"linh/lẻ"` years
+/// (e.g. `"năm hai nghìn không trăm linh bảy"` -> `"năm 2007"`, `"năm hai nghìn hai mươi sáu"` -> `"năm 2026"`).
+fn normalize_vi_spoken_years(text: &str) -> String {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    if raw.len() < 3 {
+        return text.to_string();
+    }
+    let low: Vec<String> = raw
+        .iter()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+        .collect();
+
+    let mut out: Vec<String> = Vec::with_capacity(raw.len());
+    let mut i = 0usize;
+    while i < raw.len() {
+        // Pattern 1: "hai nghìn/ngàn [không trăm] [linh/lẻ <d> | mười [<d>] | <d> mươi [<d>]]" -> 2001..2099
+        if i + 2 < raw.len() && low[i] == "hai" && matches!(low[i + 1].as_str(), "nghìn" | "ngàn") {
+            let mut k = i + 2;
+            let mut had_zero_hundred = false;
+            if k + 1 < raw.len() && low[k] == "không" && low[k + 1] == "trăm" {
+                had_zero_hundred = true;
+                k += 2;
+            }
+            let mut year: Option<(u32, usize)> = None;
+            if k + 1 < raw.len() && matches!(low[k].as_str(), "linh" | "lẻ") {
+                if let Some(d) = parse_vi_digit(&low[k + 1]) {
+                    if (1..=9).contains(&d) {
+                        year = Some((2000 + d, k + 2));
+                    }
+                }
+            } else if k < raw.len() && low[k] == "mười" {
+                if k + 1 < raw.len() {
+                    if let Some(d) = parse_vi_digit(&low[k + 1]) {
+                        if (1..=9).contains(&d) {
+                            year = Some((2010 + d, k + 2));
+                        }
+                    }
+                }
+                if year.is_none() {
+                    year = Some((2010, k + 1));
+                }
+            } else if k + 1 < raw.len() && low[k + 1] == "mươi" {
+                if let Some(tens) = parse_vi_digit(&low[k]) {
+                    if (2..=9).contains(&tens) {
+                        let mut ones = 0u32;
+                        let mut end = k + 2;
+                        if end < raw.len() {
+                            if let Some(d) = parse_vi_digit(&low[end]) {
+                                if (1..=9).contains(&d) {
+                                    ones = d;
+                                    end += 1;
+                                }
+                            }
+                        }
+                        year = Some((2000 + tens * 10 + ones, end));
+                    }
+                }
+            } else if had_zero_hundred {
+                // "hai nghìn không trăm" followed by nothing special -> skip, don't convert
+            }
+            if let Some((yr, end_idx)) = year {
+                let trailing_punct: String = raw[end_idx - 1]
+                    .chars()
+                    .rev()
+                    .take_while(|c| !c.is_alphanumeric())
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
+                out.push(format!("{yr}{trailing_punct}"));
+                i = end_idx;
+                continue;
+            }
+        }
+
+        // Pattern 2: "một nghìn/ngàn chín trăm [<d> mươi [<d>] | mười [<d>] | linh/lẻ <d>]" -> 1900..1999
+        if i + 4 < raw.len()
+            && low[i] == "một"
+            && matches!(low[i + 1].as_str(), "nghìn" | "ngàn")
+            && low[i + 2] == "chín"
+            && low[i + 3] == "trăm"
+        {
+            let k = i + 4;
+            let mut year: Option<(u32, usize)> = None;
+            if k + 1 < raw.len() && matches!(low[k].as_str(), "linh" | "lẻ") {
+                if let Some(d) = parse_vi_digit(&low[k + 1]) {
+                    if (1..=9).contains(&d) {
+                        year = Some((1900 + d, k + 2));
+                    }
+                }
+            } else if k < raw.len() && low[k] == "mười" {
+                if k + 1 < raw.len() {
+                    if let Some(d) = parse_vi_digit(&low[k + 1]) {
+                        if (1..=9).contains(&d) {
+                            year = Some((1910 + d, k + 2));
+                        }
+                    }
+                }
+                if year.is_none() {
+                    year = Some((1910, k + 1));
+                }
+            } else if k + 1 < raw.len() && low[k + 1] == "mươi" {
+                if let Some(tens) = parse_vi_digit(&low[k]) {
+                    if (2..=9).contains(&tens) {
+                        let mut ones = 0u32;
+                        let mut end = k + 2;
+                        if end < raw.len() {
+                            if let Some(d) = parse_vi_digit(&low[end]) {
+                                if (1..=9).contains(&d) {
+                                    ones = d;
+                                    end += 1;
+                                }
+                            }
+                        }
+                        year = Some((1900 + tens * 10 + ones, end));
+                    }
+                }
+            }
+            if let Some((yr, end_idx)) = year {
+                let trailing_punct: String = raw[end_idx - 1]
+                    .chars()
+                    .rev()
+                    .take_while(|c| !c.is_alphanumeric())
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
+                out.push(format!("{yr}{trailing_punct}"));
+                i = end_idx;
+                continue;
+            }
+        }
+
+        out.push(raw[i].to_string());
+        i += 1;
+    }
+    out.join(" ")
+}
+
+#[allow(dead_code)]
 pub fn clean_spoken_for_mt(text: &str, src_lang: &str) -> String {
     clean_spoken_for_mt_with_ctx(text, src_lang, false)
 }
@@ -1062,6 +1219,7 @@ pub fn clean_spoken_for_mt_with_ctx(text: &str, src_lang: &str, ai_domain_active
     // 1. Safe high-precision conference ASR brand, acronym & homophone repairs
     for (wrong, right) in [
         ("a i", "AI"),
+        ("rum tín dụng", "room tín dụng"),
         ("cha gbt", "ChatGPT"),
         ("chat gbt", "ChatGPT"),
         ("chát gbt", "ChatGPT"),
@@ -1080,6 +1238,7 @@ pub fn clean_spoken_for_mt_with_ctx(text: &str, src_lang: &str, ai_domain_active
     }
 
     if is_vi {
+        s = normalize_vi_spoken_years(&s);
         // High-precision unambiguous Vietnamese phrases where "ai" means Artificial Intelligence
         for (wrong, right) in [
             ("dạy và học ai", "dạy và học AI"),
@@ -1221,12 +1380,30 @@ pub fn clean_spoken_for_mt_with_ctx(text: &str, src_lang: &str, ai_domain_active
         i += 1;
     }
 
-    // 4. Collapse 1-word stutters (only on safe function/auxiliary words — preserves "từ từ", "ngày ngày", etc.)
+    // 4. Collapse 1-word stutters (function/auxiliary words: 2+ -> 1)
+    //    AND universal Whisper hallucination repetition-loop guard (ANY identical word 3+ times in a row -> 1,
+    //    e.g. "integration integration integration..." -> "integration", while preserving 2-word VI reduplicatives!)
     let mut stage4: Vec<String> = Vec::with_capacity(stage3.len());
+    let mut run_word = String::new();
+    let mut run_len = 0usize;
     for tok in stage3 {
+        let c_low = core_lower(&tok);
+        let prev_ends_punct = stage4.last().map(|p| ends_punct(p)).unwrap_or(false);
+        if !c_low.is_empty() && c_low == run_word && !prev_ends_punct {
+            run_len += 1;
+        } else {
+            run_word = c_low.clone();
+            run_len = 1;
+        }
+        if run_len >= 3 {
+            // Whisper repetition loop (3+ identical tokens): collapse back to single occurrence
+            if run_len == 3 && stage4.len() >= 2 && core_lower(&stage4[stage4.len() - 1]) == c_low && core_lower(&stage4[stage4.len() - 2]) == c_low {
+                stage4.pop();
+            }
+            continue;
+        }
         if let Some(prev) = stage4.last() {
             let p_low = core_lower(prev);
-            let c_low = core_lower(&tok);
             let allowed = if is_vi {
                 VI_STUTTER_DEDUP_WORDS.contains(&c_low.as_str())
             } else if is_en {
@@ -2605,5 +2782,29 @@ mod tests {
         // 4. Voice-over consonant-soup garbage ("Enft") stripped while keeping acronyms ("NFT")
         assert_eq!(clean_spoken_for_mt("Enft giới chức giáo dục", "vie_Latn"), "Giới chức giáo dục");
         assert_eq!(clean_spoken_for_mt("Công nghệ NFT và blockchain", "vie_Latn"), "Công nghệ NFT và blockchain");
+
+        // 5. Whisper hallucination 3+ repetition loop collapsed while keeping 2-word VI reduplicatives
+        assert_eq!(
+            clean_spoken_for_mt("integration international integration integration integration integration integration", "vie_Latn"),
+            "integration international integration"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("chúng ta phát triển từ từ và dần dần", "vie_Latn"),
+            "chúng ta phát triển từ từ và dần dần"
+        );
+
+        // 6. Spoken Vietnamese 4-digit calendar years & banking "rum tín dụng"
+        assert_eq!(
+            clean_spoken_for_mt("đặc biệt là năm hai nghìn không trăm linh bảy tăng trưởng rất mạnh", "vie_Latn"),
+            "đặc biệt là năm 2007 tăng trưởng rất mạnh"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("giai đoạn năm hai nghìn hai mươi sáu và rum tín dụng", "vie_Latn"),
+            "giai đoạn năm 2026 và room tín dụng"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("từ năm một nghìn chín trăm chín mươi lăm đến năm hai nghìn không trăm mười tám.", "vie_Latn"),
+            "từ năm 1995 đến năm 2018."
+        );
     }
 }

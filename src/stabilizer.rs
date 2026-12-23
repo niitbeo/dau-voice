@@ -472,15 +472,27 @@ const INSEPARABLE_VI_COMPOUNDS: &[(&str, &str)] = &[
     ("phương", "pháp"), ("chương", "trình"), ("trải", "nghiệm"),
     ("kết", "quả"), ("hiệu", "quả"), ("chất", "lượng"),
     ("hướng", "dẫn"), ("quản", "lý"), ("đào", "tạo"), ("giảng", "dạy"), ("học", "tập"),
+    ("quan", "trọng"), ("văn", "hóa"), ("bảo", "tồn"), ("di", "sản"), ("hạ", "tầng"),
+    ("giao", "thông"), ("công", "cộng"), ("cộng", "đồng"), ("xã", "hội"), ("trách", "nhiệm"),
+    ("chiến", "lược"), ("kế", "hoạch"), ("khả", "thi"), ("hội", "nhập"), ("quốc", "tế"),
+    ("liên", "kết"), ("môi", "trường"), ("tài", "nguyên"),
+    // Economics, Finance, Business & Management 2-syllable compounds
+    ("kinh", "tế"), ("tài", "chính"), ("đầu", "tư"), ("doanh", "nghiệp"), ("thị", "trường"),
+    ("lạm", "phát"), ("lãi", "suất"), ("tăng", "trưởng"), ("xuất", "khẩu"), ("nhập", "khẩu"),
+    ("chuyển", "đổi"), ("số", "hóa"), ("chuỗi", "cung"), ("cung", "ứng"), ("ngân", "hàng"),
+    ("chứng", "khoán"), ("bất", "động"), ("động", "sản"), ("tiền", "tệ"), ("tỷ", "giá"),
+    ("trái", "phiếu"), ("cổ", "phiếu"), ("lợi", "nhuận"), ("chi", "phí"), ("doanh", "thu"),
+    ("khách", "hàng"), ("sản", "phẩm"), ("dịch", "vụ"), ("cạnh", "tranh"), ("pháp", "lý"),
     ("thay", "vì"), ("ngoài", "ra"), ("trong", "khi"), ("cho", "nên"), ("bởi", "vì"), ("tức", "là"),
 ];
 
 /// Returns true if a finalized chunk ends on a dangling classifier/preposition/conjunction
-/// (e.g. `"...dưới sự hướng dẫn của"`, `"...và có những cái"`) so the offline ASR commit loop
-/// can briefly wait & merge the next spoken fragment into one complete sentence.
+/// (e.g. `"...dưới sự hướng dẫn của"`, `"...và có những cái"`, or a 1–2 word hesitation starter
+/// like `"Để"` / `"Thế và một số"`) so the offline ASR commit loop can briefly wait & merge
+/// the next spoken fragment into one complete sentence.
 pub fn ends_with_dangling_tail(text: &str) -> bool {
     let words: Vec<String> = text.split_whitespace().map(|s| s.to_string()).collect();
-    if words.len() < 3 {
+    if words.is_empty() {
         return false;
     }
     let last_raw = &words[words.len() - 1];
@@ -488,6 +500,9 @@ pub fn ends_with_dangling_tail(text: &str) -> bool {
         return false;
     }
     let last = normalize_token(last_raw);
+    if words.len() == 1 {
+        return DANGLING_TAIL_1WORD.contains(&last.as_str());
+    }
     let prev = normalize_token(&words[words.len() - 2]);
     if SAFE_2WORD_COMPOUND_ENDINGS
         .iter()
@@ -499,6 +514,7 @@ pub fn ends_with_dangling_tail(text: &str) -> bool {
         || DANGLING_TAIL_2WORD
             .iter()
             .any(|&(a, b)| a == prev && b == last)
+        || (prev == "một" && last == "số")
 }
 
 /// Backtrack a candidate clause cut past any dangling classifiers/prepositions/determiners
@@ -982,10 +998,22 @@ mod tests {
         assert_ne!(safe_cut, idx_chung + 1, "Must NOT split 'chứng | minh'!");
         assert_eq!(words[safe_cut], "chứng", "Entire compound 'chứng minh' must move together to next clause");
 
-        // Real VTV24 dangling endpoint detection ("...dưới sự hướng dẫn của", "...có những cái")
+        // Real VTV24 & VTV Index dangling endpoint detection ("...hướng dẫn của", "...có những cái", single-word "ĐỂ", "Thế và một số")
         assert!(ends_with_dangling_tail("ngoài ra học sinh cũng được phép sử dụng AI dưới sự hướng dẫn của"));
         assert!(ends_with_dangling_tail("đó là một quyết định tương đối thận trọng và có những cái"));
+        assert!(ends_with_dangling_tail("ĐỂ"));
+        assert!(ends_with_dangling_tail("Thế và một số"));
         assert!(!ends_with_dangling_tail("học sinh sử dụng AI dưới sự hướng dẫn của giáo viên"));
         assert!(!ends_with_dangling_tail("giải quyết công việc hiện tại"));
+
+        // Architecture & Economics compounds ("quan trọng", "văn hóa", "tăng trưởng", "lãi suất")
+        let econ: Vec<String> = "đây là yếu tố rất quan trọng giúp thúc đẩy tăng trưởng kinh tế và kiểm soát lãi suất ngân hàng trong năm tới"
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let idx_qt = econ.iter().position(|w| w == "quan").unwrap();
+        assert_ne!(avoid_dangling_tail(&econ, idx_qt + 1, 2), idx_qt + 1, "Must NOT split 'quan | trọng'");
+        let idx_tt = econ.iter().position(|w| w == "tăng").unwrap();
+        assert_ne!(avoid_dangling_tail(&econ, idx_tt + 1, 5), idx_tt + 1, "Must NOT split 'tăng | trưởng'");
     }
 }
