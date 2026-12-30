@@ -13,7 +13,7 @@
 [![Multi-Room](https://img.shields.io/badge/Architecture-Multi--Room%20(24%20phòng)-10B981)](#kiến-trúc-đa-phòng-multi-room)
 [![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.6%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
 
-[Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng nổi bật](#-tính-năng-nổi-bật) · [Giao diện thực tế](#-giao-diện-thực-tế) · [Bộ Model AI](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-2026) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
+[Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng nổi bật](#-tính-năng-nổi-bật) · [Giao diện thực tế](#-giao-diện-thực-tế) · [So sánh Model](#-so-sánh-model-tốc-độ--chất-lượng-dịch-đo-thực-tế) · [Bộ Model AI](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-2026) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
 
 </div>
 
@@ -49,8 +49,8 @@ Hệ thống hỗ trợ tối ưu **6 ngôn ngữ đối tác trọng điểm** 
   - Thu trực tiếp âm thanh loa hệ thống (**WASAPI Loopback** trên Windows / **CoreAudio** trên macOS) hoặc Micro bàn hội trường.
   - Thu từ xa qua trình duyệt Chrome (**Âm thanh Tab / YouTube** hoặc **Micro laptop**) bằng `AudioWorkletNode` chạy luồng audio riêng, không bị bóp khi chuyển tab.
 - **📦 Đóng gói gọn nhẹ, 0 DLL rời (2 phiên bản GPU & CPU-Universal):**
-  - **Bản GPU Vulkan** [DAU-Voice-1.1.6-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~14,7 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
-  - **Bản CPU-Universal** [DAU-Voice-1.1.6-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~10,1 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
+  - **Bản GPU Vulkan** [DAU-Voice-1.1.6-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`14,70 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
+  - **Bản CPU-Universal** [DAU-Voice-1.1.6-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`10,08 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
 
 ---
 
@@ -143,6 +143,72 @@ Toàn bộ bộ model Offline tinh gọn cho 6 ngôn ngữ chính chỉ chiếm 
 
 ---
 
+## ⚖️ So sánh Model: Tốc độ & Chất lượng Dịch (Đo thực tế)
+
+### 1. Nhận giọng Tiếng Việt (ASR Pass-2): `BKAI-GipFormer 70M` (Mới · Mặc định) vs `Zipformer-70k` (Cũ)
+
+Đo đối đầu trực tiếp trên **43 câu / 279,6 giây (~5 phút)** băng ghi âm tọa đàm thực tế thuộc 5 lĩnh vực (Kiến trúc – Quy hoạch, AI & Giáo dục, Kinh tế – Tài chính, Xây dựng PCCC, Y khoa — cùng lát cắt Silero VAD v5, beam=4, 4 luồng CPU + 16 cụm BPE Hotwords DAU):
+
+| Tiêu chí | `Zipformer-70k` *(Cũ · `Apache-2.0`)* | `BKAI-GipFormer 70M` *(Mới · `CC BY-NC 4.0`)* | Kết luận |
+|---|---|---|---|
+| **Huấn luyện & Dữ liệu** | 70.000h tiếng Việt (họ `hynt`) | 11.100h đồng thuận 3 hệ ASR + **115h Việt–Anh YouTube** + **học tăng cường RL tối ưu WER** | **BKAI hiện đại hơn** |
+| **Dung lượng model `int8`** | `73,5 MB` | `75,4 MB` (`+1,9 MB`, tăng `0 MB` cho file `.exe`) | **Ngang nhau** |
+| **Thời gian nạp lạnh** | `3.031 ms` | **`2.752 ms`** | **BKAI nhanh hơn ~10%** |
+| **Tốc độ giải mã 279,6s speech** | `6.568 ms` (`RTF = 0,0235x` · **42,6×**) | **`6.554 ms`** (**`RTF = 0,0234x` · 42,7×**) | **Ngang nhau (Siêu nhanh)** |
+| **Giọng 3 miền Bắc–Trung–Nam (`ViMD`)** | WER `7,22% – 7,45%` | **WER `6,53%`** *(Top #1 — lợi rõ cho giọng Đà Nẵng / miền Trung & Nam)* | **BKAI thắng rõ** |
+| **Giáo dục / Giảng đường (`G-Group Edu`)** | WER `24,19% – 26,12%` | **WER `22,12%`** *(Top #1 — giảm 2–4% lỗi từ)* | **BKAI thắng rõ** |
+| **Việt–Anh pha trộn (Code-switching)** | Hay nghe sai chữ tiếng Anh | **Nghe chuẩn thẳng thuật ngữ tiếng Anh** | **BKAI thắng áp đảo** |
+| **Tự lọc từ đệm khẩu ngữ (`ờ/à/ừm`)** | Hay giữ rác `ờ`, `à`, `ơ`, `ừm` | **Tự lược sạch từ đệm** → dịch phía sau mượt hơn | **BKAI thắng rõ** |
+| **Đọc tin tức chuẩn phòng thu (`VLSP`)** | **WER `6,59% – 10,38%`** | WER `10,60% – 10,74%` | **70k nhỉnh nhẹ** |
+| **Giấy phép sử dụng** | **`Apache-2.0`** *(dùng tự do kể cả thương mại)* | **`CC BY-NC 4.0`** *(phi thương mại: giảng dạy, hội thảo trường học, nghiên cứu)* | **70k thoáng về thương mại** |
+
+#### Ví dụ thực tế câu-theo-câu trên băng ghi âm hội thảo (Cùng 1 đoạn âm thanh)
+
+| Lĩnh vực | `Zipformer-70k` (Cũ) | `BKAI-GipFormer 70M` (Mới) | Bản dịch `EN` đầu ra (`v1.1.6`) |
+|---|---|---|---|
+| **Kiến trúc** *(TS.KTS Ngô Viết Nam Sơn)* | `...mườ chữ cái này thì ờ nó tên là` **`CTY DE`** | `...mười chữ cái này thì nó tên là` **`CITY DESIGN`** | *"...these ten letters make up the name **city design**"* |
+| **Kiến trúc** *(Triết lý đô thị)* | `đầu tiên đó là` **`COMMENTION`** `chữ C ha...` | `đầu tiên đó là` **`COMMUNICATION`** `chữ C ha...` | *"...first important thing... is **communication**..."* |
+| **Kiến trúc** *(Đa ngành)* | `chữ Y là` **`INTERPLANDERY`** `là văn hóa hợp tác đa ngành` | `chữ Y là` **`INTERDISCIPLINARY`** `là văn hóa hợp tác đa ngành` | *"**Interdisciplinary** is a multi-disciplinary collaborative culture..."* |
+| **Kiến trúc** *(Định hướng)* | `kế đến là` **`CRASION D`** `là văn hóa quản lý...` | `kế đến là` **`DIRECTION chữ D`** `là văn hóa quản lý...` | *"...next is **Direction**..."* |
+| **AI & Giáo dục** *(VTV24)* | **`tinh thế`** `... dùng` **`A I`** `... điều khiển` **`A I`** | **`chính thế`** `... dùng` **`AI`** `... điều khiển` **`AI`** | *"...previously we used **AI** passively..."* |
+| **Kinh tế** *(VTV Index)* | `...áp dụng` **`RUM TÍN DỤNG`** `từ năm nào ạ` | `...áp dụng` **`ROOM TÍN DỤNG`** `từ năm nào ạ` | *"...applying a **credit room** since which year?"* |
+
+> **Tự động an toàn:** Trong DAU Voice `v1.1.6`, chế độ mặc định ưu tiên **`BKAI-GipFormer 70M`** nhưng có thể đổi sang **`Zipformer-70k (Apache-2.0)`** trong 1 cú click ở mục **Cài đặt**, và tự động lùi về `Zipformer-70k` nếu máy mới chưa chép model BKAI.
+
+---
+
+### 2. Dịch thuật & Phần cứng: `Hy-MT3-1.8B` Offline (GPU vs CPU) vs `Hybrid Google Cloud`
+
+Đo trực tiếp trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** với cùng câu chuyên ngành Kiến trúc – Kết cấu – Hội thảo:
+
+| Tiêu chí | **GPU Vulkan Offline** (`Hy-MT3-1.8B Q8_0`) | **CPU-Universal Offline** (`Hy-MT3-1.8B Q8_0`) | **Hybrid Google Cloud** *(Nghe Offline CPU + Dịch Cloud v2)* |
+|---|---|---|---|
+| **Chi phí vận hành** | **`0đ` mãi mãi** | **`0đ` mãi mãi** | ~15–25k VNĐ / buổi 2 tiếng *(chỉ tốn phí dịch, STT vẫn `0đ`)* |
+| **Yêu cầu Internet** | **Không cần (100% Offline)** | **Không cần (100% Offline)** | Cần Wi-Fi/mạng dây *(tự dự phòng về `Hy-MT3` nếu rớt mạng!)* |
+| **Độ trễ dịch `VI → EN`** | **`1,12 – 1,55s`** *(chữ đầu `0,7s`)* | `4,20s` *(~2,0–2,5s với `Q4_K_M`)* | **`0,15 – 0,31s`** |
+| **Độ trễ dịch `EN → VI`** | **`1,67s`** | `4,62s` | **`0,17 – 0,19s`** |
+| **Độ trễ dịch `VI → ZH / FR / JA / KO`** | **`1,26 – 2,00s`** (`15,5–24,4 tok/s`) | `4,5 – 6,0s` | **`0,20 – 0,30s`** |
+| **Tài nguyên RAM / VRAM** | `282 MB` RAM · `3,1 GB` VRAM (`64°C`) | `~2,0 GB` RAM · `0 GB` VRAM | `~270 MB` RAM · `0 MB` model dịch |
+| **Chất lượng thuật ngữ chuyên ngành** | **Xuất sắc (9,5/10)** — áp Glossary DAU trực tiếp trong prompt | **Giống hệt bản GPU (9,5/10)** | **Tốt (8/10)** — tự nhiên nhưng không ép thuật ngữ Kiến trúc sâu bằng Offline |
+
+#### So sánh bản dịch thực tế trên cùng câu Kiến trúc chuyên sâu
+> **Câu gốc:** *"Đồ án điều chỉnh mật độ xây dựng và hệ số sử dụng đất nhằm tối ưu thông gió đối lưu chéo cho công trình."*
+> - **Offline `Hy-MT3-1.8B Q8_0` + Từ điển DAU (`1,30s · 0đ`):**  
+>   *"The project for adjusting the **building coverage ratio (BCR)** and **Floor Area Ratio (FAR)** aims to optimize **cross-ventilation** for the facility."* ✅ *(Đúng 100% thuật ngữ Kiến trúc – Quy hoạch quốc tế)*
+> - **Google Cloud Translate v2 (`0,31s`):**  
+>   *"The project aims to adjust **building density** and **land use ratio** to optimize **cross-convection ventilation** for the building."* *(Nghĩa phổ thông, chưa chuẩn thuật ngữ chuyên ngành bằng bản Offline)*
+
+### 3. Chọn nhanh cấu hình tối ưu theo từng hội trường
+
+| Kịch bản hội trường | Cài bản `.exe` nào? | Chọn ASR & MT nào? |
+|---|---|---|
+| **Hội nghị quốc tế lớn tại DAU (máy có GPU rời ≥ 4 GB VRAM)** | `DAU-Voice-1.1.6-x64-setup.exe` | **BKAI-GipFormer 70M** + **Offline `Hy-MT3 Q8_0`** (`0đ`, `1,1–2,0s/câu`, chuẩn thuật ngữ) |
+| **Laptop hội trường không có card rời + có Wi-Fi/mạng dây** | `DAU-Voice-1.1.6-x64-CPU-setup.exe` | **BKAI-GipFormer 70M** + **Hybrid Google Cloud** (`0,15–0,31s/câu`, không cần GPU, tự dự phòng nếu rớt mạng) |
+| **Laptop không card rời + hội trường mất mạng hoàn toàn** | `DAU-Voice-1.1.6-x64-CPU-setup.exe` | **BKAI-GipFormer 70M** + **Offline `Hy-MT3-1.8B-Q4_K_M`** (`0đ`, 1 cặp ngôn ngữ chính) |
+| **Sự kiện có yếu tố thương mại thu phí** | GPU hoặc CPU tùy máy | Chuyển ASR sang **`Zipformer-70k (Apache-2.0)`** trong mục **Cài đặt** |
+
+---
+
 ## ⚡ Tối ưu Phần cứng & Hiệu năng (Đo thực tế)
 
 Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** — Windows 11 x64:
@@ -150,12 +216,12 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 | Hạng mục đo đạc | Kết quả thực tế |
 |---|---|
 | Khởi động lạnh (Cold start) | **1,1 – 1,3 ms** |
-| RAM ở trạng thái chờ (Idle RSS) | **10,9 – 12,1 MB** |
-| Kích thước lõi & bộ cài bản **GPU Vulkan** | Lõi **74,9 MB** → bộ cài NSIS **14,66 MB** (0 DLL rời) |
-| Kích thước lõi & bộ cài bản **CPU-Universal** | Lõi **31,87 MB** → bộ cài NSIS **10,05 MB** (**0 `vulkan-1.dll`**, 100% DLL gốc Windows) |
+| RAM ở trạng thái chờ (Idle RSS) | **10,9 – 12,2 MB** |
+| Kích thước lõi & bộ cài bản **GPU Vulkan** | Lõi **75,1 MB** → bộ cài NSIS **14,70 MB** (0 DLL rời) |
+| Kích thước lõi & bộ cài bản **CPU-Universal** | Lõi **31,9 MB** → bộ cài NSIS **10,08 MB** (**0 `vulkan-1.dll`**, 17 DLL gốc Windows) |
 | Nhận giọng nói Tiếng Việt 2-Pass (**BKAI GipFormer 70M**) | Giải mã `279,6s` tọa đàm thực tế trong **`6,55s`** (`RTF = 0,0234x`, nhanh **42,7×** thời gian thực), bắt chuẩn thuật ngữ Việt–Anh (*City Design, Communication, Interdisciplinary, Direction, AI, Room tín dụng*) |
-| Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q8_0`) | **0,69–0,91s chữ đầu · 1,26–2,00s trọn câu** (`15,5–24,4 tok/s`, VRAM `3,1 GB / 4 GB`) |
-| Độ trễ dịch trên bản **CPU-Universal** (không card rời) | **Hybrid Google Cloud: 0,17 – 0,27 giây/câu** (`0 MB` model dịch) · **100% Offline CPU (`Q8_0`): 4,2 – 4,6 giây/câu** (~2,0 GB RAM; dùng `Q4_K_M` ~1,1 GB nhanh hơn ~1,8–2 lần) |
+| Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q8_0`) | **0,69–0,91s chữ đầu · 1,12–2,00s trọn câu** (`15,5–24,4 tok/s`, VRAM `3,1 GB / 4 GB`) |
+| Độ trễ dịch trên bản **CPU-Universal** (không card rời) | **Hybrid Google Cloud: 0,15 – 0,31 giây/câu** (`0 MB` model dịch) · **100% Offline CPU (`Q8_0`): 4,2 – 4,6 giây/câu** (~2,0 GB RAM; dùng `Q4_K_M` ~1,1 GB nhanh hơn ~1,8–2 lần) |
 | Tải đồng thời **100 điện thoại WebSocket** (EN/JA/ZH/VI) | Kết nối trong **96 ms**, phát phụ đề đủ 100 máy trong **552 ms**, đúng **3 lượt dịch** (không nhân 100 lần) |
 | Kiểm thử **2 phòng song song** (Offline VI→EN+FR & Cloud VI→JA+KO) | **0% lẫn phụ đề**, mã PIN chủ tọa chặn `HTTP 403` chính xác |
 
@@ -169,8 +235,8 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 
 | Phiên bản | File cài đặt | Dung lượng | Dùng cho máy nào? |
 |---|---|---|---|
-| **GPU Vulkan** | **`DAU-Voice-1.1.6-x64-setup.exe`** | ~14,7 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `1,2–2,0s/câu`). |
-| **CPU-Universal** | **`DAU-Voice-1.1.6-x64-CPU-setup.exe`** | ~10,1 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; kết hợp **Hybrid Google Cloud** đạt `0,17–0,27s/câu`, hoặc chạy Offline CPU hoàn toàn). |
+| **GPU Vulkan** | **`DAU-Voice-1.1.6-x64-setup.exe`** | 14,70 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `1,1–2,0s/câu`). |
+| **CPU-Universal** | **`DAU-Voice-1.1.6-x64-CPU-setup.exe`** | 10,08 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; kết hợp **Hybrid Google Cloud** đạt `0,15–0,31s/câu`, hoặc chạy Offline CPU hoàn toàn). |
 
 2. Chạy bộ cài → `Next` → `Install` (không cần quyền Admin, mất ~5 giây).
 3. **Để chạy 100% Offline:** Chép thư mục `models\` (~2,50 GB gồm 6 ngôn ngữ ở bảng trên; với máy không card rời ưu tiên bản `Hy-MT3-1.8B-Q4_K_M.gguf` ~1,1 GB) vào:
@@ -205,7 +271,7 @@ cargo build --release
 ./target/release/auravoice-rs --port 18888
 ```
 
-#### Chạy bộ Unit Test (39 tests)
+#### Chạy bộ Unit Test (42 tests)
 ```powershell
 cargo test --release --features windows-vulkan
 ```
@@ -236,9 +302,9 @@ DAU-Voice/
 │   ├── main.rs            # Điểm khởi chạy Axum server & CLI flags (--port, --host, --admin-token)
 │   ├── room.rs            # SharedCore (GPU/Cloud dùng chung) & RoomManager (Đa phòng + PIN + Reaper)
 │   ├── server.rs          # HTTP API, WebSocket (/ws/studio, /ws/audience, /ws/audio), QR & Export
-│   ├── asr.rs             # Bộ nghe ngoại tuyến sherpa-onnx (Zipformer-30M/70k BPE Hotwords, Moonshine v2, Kroko)
-│   ├── mt_local.rs        # Bộ dịch ngoại tuyến llama.cpp (Hy-MT3-1.8B Vulkan/Metal + Bilingual Context)
-│   ├── mt_cloud.rs        # Bộ dịch Google Cloud Translate v2 (HTTP/2 pool + shared runtime key)
+│   ├── asr.rs             # Bộ nghe ngoại tuyến sherpa-onnx (BKAI-GipFormer 70M, Zipformer-30M/70k + Hotwords, Moonshine v2, Kroko)
+│   ├── mt_local.rs        # Bộ dịch ngoại tuyến llama.cpp (Hy-MT3-1.8B Vulkan/Metal/CPU + CJK Echo & Loop Guard)
+│   ├── mt_cloud.rs        # Bộ dịch Google Cloud Translate v2 (HTTP/2 pool + auto retry + failover offline)
 │   ├── google_stt.rs      # Nhận diện giọng nói Google Cloud STT (gRPC Streaming + REST fallback)
 │   ├── refiner.rs         # Lọc nói lắp, chuẩn hóa học thuật Pass-2 & bộ nhớ từ vựng phiên họp
 │   ├── stabilizer.rs      # Anti-Dangling Clause Committer & Local Agreement Stabilizer
@@ -247,8 +313,9 @@ DAU-Voice/
 │   ├── rooms.html         # Sảnh Quản lý Phiên dịch Đa phòng (/rooms)
 │   ├── overlay.html       # Màn hình Chiếu LED / TV 4 bố cục (/overlay)
 │   └── audience.html      # Giao diện Khán giả Di động tối ưu 100+ kết nối (/audience)
-├── desktop-tauri/         # Ứng dụng Desktop Tauri v2 (tự quản lý vòng đời lõi ẩn & đóng gói NSIS .exe)
-└── docs/screenshots/      # Ảnh chụp giao diện thực tế
+├── desktop-tauri/         # Ứng dụng Desktop Tauri v2 (Windows Job Object + CSPRNG token + đóng gói NSIS .exe)
+├── docs/screenshots/      # Ảnh chụp giao diện thực tế
+└── NOTICE.md              # Ghi công tác giả & bản quyền các model AI (BKAI CC BY-NC 4.0, Apache-2.0, MIT)
 ```
 
 ---
