@@ -1,4 +1,4 @@
-name: Build AuraVoice-RS (macOS & Windows)
+name: Build DAU Voice (macOS & Windows)
 
 on:
   push:
@@ -10,24 +10,23 @@ on:
 jobs:
   build-macos-arm64:
     runs-on: macos-latest
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Run unit tests (Metal GPU support)
+      - name: Run unit tests (Apple Metal GPU)
         run: cargo test --release
       - name: Build release binary (Apple Metal GPU)
         run: cargo build --release
       - name: Package macOS binary
         run: |
-          mkdir -p dist
-          cp target/release/auravoice-rs dist/
-          tar -czf auravoice-rs-macos-arm64.tar.gz -C dist auravoice-rs
-      - uses: actions/upload-artifact@v4
+          mkdir -p ci-dist
+          cp target/release/auravoice-rs ci-dist/
+          tar -czf dau-voice-macos-arm64.tar.gz -C ci-dist auravoice-rs
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          name: auravoice-rs-macos-arm64
-          path: auravoice-rs-macos-arm64.tar.gz
+          name: dau-voice-macos-arm64
+          path: dau-voice-macos-arm64.tar.gz
 
   build-windows-x64-cpu:
     runs-on: windows-latest
@@ -35,59 +34,110 @@ jobs:
       LLAMA_STATIC_CRT: "1"
       RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install LLVM/Clang & CMake (bindgen / llama.cpp / sherpa-onnx)
+        with:
+          key: windows-cpu-static-crt-v2
+      - name: Configure Static CRT CMake Toolchain & LLVM
         shell: pwsh
         run: |
-          choco install llvm -y --no-progress
-          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) {
+            choco install llvm -y --no-progress
+          }
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $tc = "$($env:GITHUB_WORKSPACE -replace '\\','/')/cmake/static_crt.cmake"
+          "CMAKE_TOOLCHAIN_FILE=$tc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using CMAKE_TOOLCHAIN_FILE=$tc"
       - name: Run unit tests (Universal Windows CPU)
         run: cargo test --release
-      - name: Build release binary (Windows x64 CPU AVX2)
+      - name: Build release binary (Windows x64 CPU-Universal)
         run: cargo build --release
+      - name: Audit PE imports (zero vulkan-1.dll / CRT DLLs)
+        shell: pwsh
+        run: |
+          @'
+          import struct, sys
+          with open(r"target\release\auravoice-rs.exe", "rb") as f:
+              data = f.read()
+          pe = struct.unpack_from("<I", data, 0x3C)[0]
+          nsec = struct.unpack_from("<H", data, pe + 6)[0]
+          osz = struct.unpack_from("<H", data, pe + 20)[0]
+          imp = struct.unpack_from("<I", data, pe + 24 + 120)[0]
+          secs = [struct.unpack_from("<IIII", data, pe + 24 + osz + i * 40 + 8) for i in range(nsec)]
+          def r2o(rva):
+              for vs, va, rs, rp in secs:
+                  if va <= rva < va + max(vs, rs):
+                      return rp + (rva - va)
+              raise ValueError(rva)
+          off = r2o(imp)
+          dlls = []
+          while True:
+              _, _, _, nrva, _ = struct.unpack_from("<IIIII", data, off)
+              if nrva == 0: break
+              no = r2o(nrva)
+              dlls.append(data[no:data.index(b"\x00", no)].decode("ascii", "replace"))
+              off += 20
+          bad = [d for d in dlls if any(k in d.lower() for k in ("vulkan", "vcruntime", "msvcp", "ucrtbase", "onnx", "llama", "sherpa"))]
+          print(f"PE_AUDIT: dll_count={len(dlls)}, forbidden={bad}")
+          if bad: sys.exit(2)
+          '@ | python -
       - name: Package Windows CPU binary
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/auravoice-rs.exe dist/
-          Compress-Archive -Path dist/* -DestinationPath auravoice-rs-windows-x64-cpu.zip
-      - uses: actions/upload-artifact@v4
+          New-Item -ItemType Directory -Force ci-dist | Out-Null
+          Copy-Item target/release/auravoice-rs.exe ci-dist/
+          Compress-Archive -Path ci-dist/* -DestinationPath dau-voice-windows-x64-cpu.zip
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          name: auravoice-rs-windows-x64-cpu
-          path: auravoice-rs-windows-x64-cpu.zip
+          name: dau-voice-windows-x64-cpu
+          path: dau-voice-windows-x64-cpu.zip
 
   build-windows-x64-vulkan:
     runs-on: windows-latest
-    continue-on-error: true
     env:
       LLAMA_STATIC_CRT: "1"
       RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install LLVM/Clang
+        with:
+          key: windows-vulkan-static-crt-v2
+      - name: Configure Static CRT CMake Toolchain & LLVM
         shell: pwsh
         run: |
-          choco install llvm -y --no-progress
-          echo "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Setup Vulkan SDK
-        uses: humbletim/setup-vulkan-sdk@v1.4.0
-        with:
-          vulkan-version: "latest"
+          if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) {
+            choco install llvm -y --no-progress
+          }
+          "C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $tc = "$($env:GITHUB_WORKSPACE -replace '\\','/')/cmake/static_crt.cmake"
+          "CMAKE_TOOLCHAIN_FILE=$tc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install LunarG Vulkan SDK (Windows)
+        shell: pwsh
+        run: |
+          $ver = (Invoke-RestMethod "https://vulkan.lunarg.com/sdk/latest/windows.txt").Trim()
+          $sdkRoot = "C:\VulkanSDK\$ver"
+          Write-Host "Installing LunarG Vulkan SDK $ver to $sdkRoot..."
+          curl.exe -fsSL -o vulkan-sdk.exe "https://sdk.lunarg.com/sdk/download/$ver/windows/vulkan-sdk.exe"
+          Start-Process -Wait -FilePath ".\vulkan-sdk.exe" -ArgumentList "--root", $sdkRoot, "--accept-licenses", "--default-answer", "--confirm-command", "install"
+          Remove-Item -Force vulkan-sdk.exe -ErrorAction SilentlyContinue
+          if (-not (Test-Path "$sdkRoot\Bin\glslc.exe")) { throw "glslc.exe missing in $sdkRoot\Bin" }
+          if (-not (Test-Path "$sdkRoot\Lib\vulkan-1.lib")) { throw "vulkan-1.lib missing in $sdkRoot\Lib" }
+          "VULKAN_SDK=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "$sdkRoot\Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Write-Host "Vulkan SDK $ver ready."
       - name: Build release binary (Windows x64 Vulkan GPU)
         run: cargo build --release --features windows-vulkan
       - name: Package Windows Vulkan binary
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/auravoice-rs.exe dist/
-          Compress-Archive -Path dist/* -DestinationPath auravoice-rs-windows-x64-vulkan.zip
-      - uses: actions/upload-artifact@v4
+          New-Item -ItemType Directory -Force ci-dist | Out-Null
+          Copy-Item target/release/auravoice-rs.exe ci-dist/
+          Compress-Archive -Path ci-dist/* -DestinationPath dau-voice-windows-x64-vulkan.zip
+      - uses: actions/upload-artifact@v7.0.2
         with:
-          name: auravoice-rs-windows-x64-vulkan
-          path: auravoice-rs-windows-x64-vulkan.zip
+          name: dau-voice-windows-x64-vulkan
+          path: dau-voice-windows-x64-vulkan.zip
