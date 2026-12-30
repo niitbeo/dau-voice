@@ -2013,12 +2013,42 @@ async function hydrateInitial() {
   } catch (_) {}
 }
 
+let overlayWs = null;
+let overlayPingTimer = null;
+let overlayPongWatchdog = null;
+
+function clearOverlayPongWatchdog() {
+  if (overlayPongWatchdog) { clearTimeout(overlayPongWatchdog); overlayPongWatchdog = null; }
+}
+
+function sendOverlayPing(timeoutMs) {
+  if (!overlayWs || overlayWs.readyState !== WebSocket.OPEN) return;
+  try {
+    overlayWs.send('ping');
+    clearOverlayPongWatchdog();
+    const sock = overlayWs;
+    overlayPongWatchdog = setTimeout(() => {
+      if (overlayWs === sock && sock.readyState === WebSocket.OPEN) {
+        try { sock.close(); } catch (_) {}
+      }
+    }, timeoutMs || 8000);
+  } catch (_) {}
+}
+
 function connect() {
   if (overlayRoomClosed) return;
+  clearOverlayPongWatchdog();
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws/studio${ROOM_QS}`);
-  ws.onopen = () => { document.getElementById('conn-label').textContent = 'Đang phát trực tiếp'; };
+  overlayWs = ws;
+  ws.onopen = () => {
+    document.getElementById('conn-label').textContent = 'Đang phát trực tiếp';
+    clearInterval(overlayPingTimer);
+    overlayPingTimer = setInterval(() => sendOverlayPing(8000), 25000);
+  };
   ws.onmessage = (ev) => {
+    clearOverlayPongWatchdog();
+    if (ev.data === 'pong') return;
     const m = JSON.parse(ev.data);
     if (m.type === 'room_closed') {
       overlayRoomClosed = true;
@@ -2104,10 +2134,19 @@ function connect() {
     }
   };
   ws.onclose = () => {
+    clearInterval(overlayPingTimer);
+    clearOverlayPongWatchdog();
+    if (overlayRoomClosed) return;
     document.getElementById('conn-label').textContent = 'Đang kết nối lại...';
     setTimeout(connect, 1500);
   };
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (overlayRoomClosed || document.hidden) return;
+  if (!overlayWs || overlayWs.readyState === WebSocket.CLOSED) connect();
+  else if (overlayWs.readyState === WebSocket.OPEN) sendOverlayPing(3000);
+});
 
 applyPrefs();
 hydrateInitial();

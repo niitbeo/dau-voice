@@ -782,7 +782,15 @@ impl AppState {
                 && (self.cloud_mt.has_google_key() || !metal_ok))
             || !metal_ok;
 
-        let mt_result: Result<(String, f64, f64, f64, String)> = if !use_cloud_pass1 && metal_ok {
+        let mt_result: Result<(String, f64, f64, f64, String)> = if src_lang == tgt_lang {
+            Ok((
+                clean.clone(),
+                0.0,
+                0.0,
+                0.0,
+                "Cùng ngôn ngữ (Hiển thị trực tiếp)".to_string(),
+            ))
+        } else if !use_cloud_pass1 && metal_ok {
             let metal = selected_metal.unwrap();
             let (tok_tx, mut tok_rx) = mpsc::unbounded_channel::<String>();
             let studio_tx = self.studio_tx.clone();
@@ -1085,21 +1093,18 @@ impl AppState {
             backend,
         };
 
-        let evicted_id = {
+        const MAX_HISTORY_ENTRIES: usize = 5000;
+        const AUDIENCE_CACHE_WINDOW: u64 = 120;
+        {
             let mut hist = self.history.write().await;
-            let evicted = if hist.len() >= 60 {
-                hist.pop_front().map(|old| old.id)
-            } else {
-                None
-            };
+            if hist.len() >= MAX_HISTORY_ENTRIES {
+                hist.pop_front();
+            }
             hist.push_back(entry.clone());
-            evicted
-        };
+        }
         {
             let mut cache = self.audience_cache.write().await;
-            if let Some(old_id) = evicted_id {
-                cache.retain(|(eid, _), _| *eid != old_id);
-            }
+            cache.retain(|(eid, _), _| eid.saturating_add(AUDIENCE_CACHE_WINDOW) >= entry_id);
             cache.insert((entry_id, tgt_lang.clone()), translation.clone());
         }
 
@@ -1203,21 +1208,18 @@ impl AppState {
             backend: "Tầng 1 • Soniox Cloud Pro (Nghe + Dịch inline)".to_string(),
         };
 
-        let evicted_id = {
+        const MAX_HISTORY_ENTRIES: usize = 5000;
+        const AUDIENCE_CACHE_WINDOW: u64 = 120;
+        {
             let mut hist = self.history.write().await;
-            let evicted = if hist.len() >= 60 {
-                hist.pop_front().map(|old| old.id)
-            } else {
-                None
-            };
+            if hist.len() >= MAX_HISTORY_ENTRIES {
+                hist.pop_front();
+            }
             hist.push_back(entry.clone());
-            evicted
-        };
+        }
         {
             let mut cache = self.audience_cache.write().await;
-            if let Some(old_id) = evicted_id {
-                cache.retain(|(eid, _), _| *eid != old_id);
-            }
+            cache.retain(|(eid, _), _| eid.saturating_add(AUDIENCE_CACHE_WINDOW) >= entry_id);
             cache.insert((entry_id, tgt_lang.clone()), trans);
         }
 
@@ -1301,7 +1303,7 @@ impl AppState {
         let source_repaired = outcome.changed && outcome.refined_source != entry.source_text;
         {
             let mut hist = self.history.write().await;
-            if let Some(slot) = hist.iter_mut().find(|h| h.id == entry.id) {
+            if let Some(slot) = hist.iter_mut().rev().find(|h| h.id == entry.id) {
                 slot.is_refined = true;
                 slot.refine_changed = outcome.changed;
                 slot.refine_ms = outcome.refine_ms;
@@ -3177,6 +3179,37 @@ mod e2e_tests {
             "expected room_closed in {msgs_a:?}"
         );
         assert!(rx_b.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn test_conference_history_retains_over_60_for_full_export() {
+        let mgr = RoomManager::new_for_unit_test(18898);
+        let room = mgr.default_room().await;
+        // Disable Pass-2 so test runs deterministically with 0 external calls
+        {
+            let mut s = room.settings.write().await;
+            s.pass2_scientific = false;
+        }
+        for i in 1..=140u64 {
+            room.translate_and_publish(
+                format!("Câu phát biểu hội nghị số {i}"),
+                Some("vie_Latn".to_string()),
+                Some("vie_Latn".to_string()),
+                Some("offline-metal".to_string()),
+                10.0,
+            )
+            .await
+            .expect("publish same-lang entry");
+        }
+        // Full conference history MUST NOT truncate at 60!
+        let hist_len = room.history.read().await.len();
+        assert_eq!(hist_len, 140, "expected all 140 conference utterances retained");
+        // Audience cache MUST stay bounded to ~121 recent entries!
+        let cache_len = room.audience_cache.read().await.len();
+        assert!(
+            cache_len <= 125,
+            "audience_cache should remain bounded, got {cache_len}"
+        );
     }
 }
 

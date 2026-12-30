@@ -3009,10 +3009,40 @@ async function clearAll() {
   document.getElementById('spot-terms').innerHTML = '';
 }
 
+let studioWs = null;
+let studioPingTimer = null;
+let studioPongWatchdog = null;
+
+function clearStudioPongWatchdog() {
+  if (studioPongWatchdog) { clearTimeout(studioPongWatchdog); studioPongWatchdog = null; }
+}
+
+function sendStudioPing(timeoutMs) {
+  if (!studioWs || studioWs.readyState !== WebSocket.OPEN) return;
+  try {
+    studioWs.send('ping');
+    clearStudioPongWatchdog();
+    const sock = studioWs;
+    studioPongWatchdog = setTimeout(() => {
+      if (studioWs === sock && sock.readyState === WebSocket.OPEN) {
+        try { sock.close(); } catch (_) {}
+      }
+    }, timeoutMs || 8000);
+  } catch (_) {}
+}
+
 function connectWS() {
+  clearStudioPongWatchdog();
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws/studio${roomQs('?')}`);
+  studioWs = ws;
+  ws.onopen = () => {
+    clearInterval(studioPingTimer);
+    studioPingTimer = setInterval(() => sendStudioPing(8000), 25000);
+  };
   ws.onmessage = (ev) => {
+    clearStudioPongWatchdog();
+    if (ev.data === 'pong') return;
     const msg = JSON.parse(ev.data);
     if (msg.type === 'room_closed') {
       stopBrowserAudioCapture();
@@ -3156,8 +3186,18 @@ function connectWS() {
       }
     }
   };
-  ws.onclose = () => setTimeout(connectWS, 1500);
+  ws.onclose = () => {
+    clearInterval(studioPingTimer);
+    clearStudioPongWatchdog();
+    setTimeout(connectWS, 1500);
+  };
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (!studioWs || studioWs.readyState === WebSocket.CLOSED) connectWS();
+  else if (studioWs.readyState === WebSocket.OPEN) sendStudioPing(3000);
+});
 
 window.addEventListener('beforeunload', () => stopBrowserAudioCapture());
 initCustomSelects();

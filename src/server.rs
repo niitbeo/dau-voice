@@ -749,13 +749,15 @@ async fn api_health(
         || state
             .verify_pin(extract_room_pin(&headers, &params).as_deref())
             .await;
-    let (history, brain) = if pin_ok {
-        (
-            state.history.read().await.iter().cloned().collect(),
-            state.brain.lock().await.clone(),
-        )
+    let (history, history_total, brain) = if pin_ok {
+        let hist_guard = state.history.read().await;
+        let total = hist_guard.len();
+        let skip = total.saturating_sub(60);
+        let recent: Vec<_> = hist_guard.iter().skip(skip).cloned().collect();
+        drop(hist_guard);
+        (recent, total, state.brain.lock().await.clone())
     } else {
-        (Vec::new(), crate::refiner::SessionBrain::default())
+        (Vec::new(), 0, crate::refiner::SessionBrain::default())
     };
     let has_gemini = !state.gemini_key_runtime.read().await.trim().is_empty();
     let public_audience_url = resolve_public_audience_url(&headers, &state);
@@ -804,6 +806,7 @@ async fn api_health(
         "brain": brain,
         "usage": state.usage.snapshot(),
         "domains": list_academic_domains(),
+        "history_total": history_total,
         "history": history,
     }))
     .into_response()
@@ -1405,6 +1408,8 @@ async fn handle_studio_ws(socket: WebSocket, state: Arc<AppState>) {
     .to_string();
     let _ = sender.send(Message::Text(init.into())).await;
 
+    let (pong_tx, mut pong_rx) = tokio::sync::mpsc::channel::<()>(8);
+
     let send_task = tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -1434,13 +1439,24 @@ async fn handle_studio_ws(socket: WebSocket, state: Arc<AppState>) {
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     }
                 }
+                Some(()) = pong_rx.recv() => {
+                    if sender.send(Message::Text("pong".into())).await.is_err() {
+                        break;
+                    }
+                }
             }
         }
     });
 
     while let Some(Ok(msg)) = receiver.next().await {
-        if let Message::Close(_) = msg {
-            break;
+        match msg {
+            Message::Text(txt) => {
+                if txt.as_str() == "ping" || txt.contains("\"ping\"") {
+                    let _ = pong_tx.try_send(());
+                }
+            }
+            Message::Close(_) => break,
+            _ => {}
         }
     }
     send_task.abort();

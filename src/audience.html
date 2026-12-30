@@ -1604,20 +1604,39 @@ function setConnState(connected) {
 
 const ROOM_ID = new URLSearchParams(location.search).get('room') || 'default';
 let roomClosed = false;
+let pongWatchdog = null;
+
+function clearPongWatchdog() {
+  if (pongWatchdog) { clearTimeout(pongWatchdog); pongWatchdog = null; }
+}
+
+function sendHeartbeatPing(timeoutMs) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send('ping');
+    clearPongWatchdog();
+    const sock = ws;
+    pongWatchdog = setTimeout(() => {
+      if (ws === sock && sock.readyState === WebSocket.OPEN) {
+        try { sock.close(); } catch (_) {}
+      }
+    }, timeoutMs || 8000);
+  } catch (_) {}
+}
 
 function connect() {
   if (roomClosed) return;
+  clearPongWatchdog();
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const roomPart = ROOM_ID === 'default' ? '' : `&room=${encodeURIComponent(ROOM_ID)}`;
   ws = new WebSocket(`${proto}://${location.host}/ws/audience?lang=${encodeURIComponent(curLang)}${roomPart}`);
   ws.onopen = () => {
     setConnState(true);
     clearInterval(pingTimer);
-    pingTimer = setInterval(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping');
-    }, 25000);
+    pingTimer = setInterval(() => sendHeartbeatPing(8000), 25000);
   };
   ws.onmessage = (ev) => {
+    clearPongWatchdog();
     if (ev.data === 'pong') return;
     const m = JSON.parse(ev.data);
     if (m.type === 'room_info') {
@@ -1687,6 +1706,7 @@ function connect() {
   };
   ws.onclose = () => {
     clearInterval(pingTimer);
+    clearPongWatchdog();
     if (roomClosed) return;
     setConnState(false);
     // Randomized jitter (1.2s–3.7s) prevents 100 phones from thundering-herd reconnecting at once!
@@ -1695,10 +1715,13 @@ function connect() {
   };
 }
 
-// Reconnect immediately if guest unlocks phone screen after server evicted an idle socket
+// Reconnect immediately if guest unlocks phone screen (including half-open iOS Safari sockets!)
 document.addEventListener('visibilitychange', () => {
-  if (!roomClosed && !document.hidden && (!ws || ws.readyState === WebSocket.CLOSED)) {
+  if (roomClosed || document.hidden) return;
+  if (!ws || ws.readyState === WebSocket.CLOSED) {
     connect();
+  } else if (ws.readyState === WebSocket.OPEN) {
+    sendHeartbeatPing(3000);
   }
 });
 
