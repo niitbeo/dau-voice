@@ -53,6 +53,7 @@ pub enum MetalMtFlavor {
 }
 
 impl MetalMtFlavor {
+    #[allow(dead_code)]
     pub fn label(self) -> &'static str {
         #[cfg(target_os = "macos")]
         {
@@ -93,6 +94,45 @@ impl MetalMtFlavor {
 
     pub fn supports_pair(self, src_lang: &str, tgt_lang: &str) -> bool {
         self.supports_lang(src_lang) && self.supports_lang(tgt_lang)
+    }
+}
+
+pub fn infer_quant_tag(path: &std::path::Path) -> &'static str {
+    let low = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if low.contains("q8_0") {
+        "Q8_0"
+    } else if low.contains("q6_k") {
+        "Q6_K"
+    } else if low.contains("q5_k_m") {
+        "Q5_K_M"
+    } else if low.contains("q4_k_m") {
+        "Q4_K_M"
+    } else if low.contains("iq4_xs") {
+        "IQ4_XS"
+    } else if low.contains("q4_0") {
+        "Q4_0"
+    } else {
+        "GGUF"
+    }
+}
+
+pub fn format_model_label(flavor: MetalMtFlavor, path: &std::path::Path) -> String {
+    let q = infer_quant_tag(path);
+    #[cfg(target_os = "macos")]
+    let prefix = "Apple Metal GPU";
+    #[cfg(all(not(target_os = "macos"), feature = "windows-vulkan"))]
+    let prefix = "Vulkan GPU";
+    #[cfg(all(not(target_os = "macos"), not(feature = "windows-vulkan")))]
+    let prefix = "Local Offline CPU";
+
+    match flavor {
+        MetalMtFlavor::GemmaX2 => format!("{prefix} (GemmaX2-28-2B {q})"),
+        MetalMtFlavor::HyMt2 => format!("{prefix} (Hy-MT2-1.8B {q})"),
+        MetalMtFlavor::HyMt3 => format!("{prefix} (Hy-MT3-1.8B {q} • 102 NN)"),
+        MetalMtFlavor::HyMt7B => format!("{prefix} (Hy-MT 7B {q})"),
     }
 }
 
@@ -235,6 +275,7 @@ pub struct MetalMtEngine {
     loaded: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     flavor: MetalMtFlavor,
+    display_label: Arc<String>,
 }
 
 static SHARED_LLAMA_BACKEND: std::sync::OnceLock<std::result::Result<LlamaBackend, String>> =
@@ -264,6 +305,8 @@ impl MetalMtEngine {
         let loaded_clone = loaded.clone();
         let failed = Arc::new(AtomicBool::new(false));
         let failed_clone = failed.clone();
+        let display_label = Arc::new(format_model_label(flavor, &model_path));
+        let label_bg = display_label.clone();
 
         std::thread::Builder::new()
             .name(format!("auravoice-mt-{:?}", flavor).to_lowercase())
@@ -286,7 +329,7 @@ impl MetalMtEngine {
                                 drop(req.token_tx);
                                 let _ = req.reply.send(Err(anyhow!(
                                     "Model {} đang tạm nghỉ sau lỗi nạp gần đây",
-                                    flavor.label()
+                                    label_bg
                                 )));
                                 continue;
                             }
@@ -294,7 +337,7 @@ impl MetalMtEngine {
                         let t_load = Instant::now();
                         tracing::info!(
                             "Loading {} from {}",
-                            flavor.label(),
+                            label_bg,
                             model_path.display()
                         );
                         let backend = match shared_llama_backend() {
@@ -325,7 +368,7 @@ impl MetalMtEngine {
                             Ok(m) => {
                                 tracing::info!(
                                     "{} loaded in {:.0} ms ({:.1} MB, gpu_layers={})",
-                                    flavor.label(),
+                                    label_bg,
                                     t_load.elapsed().as_secs_f64() * 1000.0,
                                     m.size() as f64 / (1024.0 * 1024.0),
                                     n_gpu_layers
@@ -335,13 +378,13 @@ impl MetalMtEngine {
                                 model_opt = Some(m);
                             }
                             Err(e) => {
-                                tracing::error!("Không nạp được GGUF ({}): {e}", flavor.label());
+                                tracing::error!("Không nạp được GGUF ({}): {e}", label_bg);
                                 failed_clone.store(true, Ordering::SeqCst);
                                 last_fail_at = Some(Instant::now());
                                 drop(req.token_tx);
                                 let _ = req.reply.send(Err(anyhow!(
                                     "Không nạp được GGUF ({}): {e}",
-                                    flavor.label()
+                                    label_bg
                                 )));
                                 continue;
                             }
@@ -399,6 +442,7 @@ impl MetalMtEngine {
                                     } = r;
                                     let res = run_metal_translation(
                                         flavor,
+                                        &label_bg,
                                         model,
                                         &mut ctx,
                                         &text,
@@ -424,7 +468,7 @@ impl MetalMtEngine {
                         }
                     };
                     if let Some(err_str) = ctx_failed_err {
-                        tracing::error!("new_context failed ({}): {err_str}", flavor.label());
+                        tracing::error!("new_context failed ({}): {err_str}", label_bg);
                         failed_clone.store(true, Ordering::SeqCst);
                         loaded_clone.store(false, Ordering::SeqCst);
                         model_opt = None;
@@ -441,11 +485,16 @@ impl MetalMtEngine {
             loaded,
             failed,
             flavor,
+            display_label,
         }
     }
 
     pub fn flavor(&self) -> MetalMtFlavor {
         self.flavor
+    }
+
+    pub fn label(&self) -> &str {
+        self.display_label.as_str()
     }
 
     #[allow(dead_code)]
@@ -831,6 +880,7 @@ fn strip_context_echo(output: &str, context_prev: &[String]) -> String {
 #[allow(clippy::too_many_arguments)]
 fn run_metal_translation(
     flavor: MetalMtFlavor,
+    backend_label: &str,
     model: &LlamaModel,
     ctx: &mut llama_cpp_2::context::LlamaContext<'_>,
     text: &str,
@@ -850,7 +900,7 @@ fn run_metal_translation(
             total_ms: 0.0,
             tokens: 0,
             tok_per_sec: 0.0,
-            backend: flavor.label().to_string(),
+            backend: backend_label.to_string(),
         });
     }
     if is_cancelled(cancel_gen) {
@@ -1006,7 +1056,7 @@ fn run_metal_translation(
         total_ms: (total_ms * 10.0).round() / 10.0,
         tokens: generated,
         tok_per_sec,
-        backend: flavor.label().to_string(),
+        backend: backend_label.to_string(),
     })
 }
 
@@ -1119,5 +1169,19 @@ mod tests {
 
         let p_zh = build_hymt2_prompt("Xin chào đại biểu", "zho_Hans", &[], &[], "");
         assert!(p_zh.contains("场景：现场会议与演讲同声传译。"));
+    }
+
+    #[test]
+    fn test_infer_quant_tag_and_format_label() {
+        use super::{format_model_label, infer_quant_tag};
+        use std::path::Path;
+
+        assert_eq!(infer_quant_tag(Path::new("Hy-MT3-1.8B-Q8_0.gguf")), "Q8_0");
+        assert_eq!(infer_quant_tag(Path::new("Hy-MT3-1.8B-Q4_K_M.gguf")), "Q4_K_M");
+        assert_eq!(infer_quant_tag(Path::new("Hy-MT3-1.8B.i1-Q6_K.gguf")), "Q6_K");
+        assert_eq!(infer_quant_tag(Path::new("Hy-MT3-1.8B.i1-IQ4_XS.gguf")), "IQ4_XS");
+
+        let lbl = format_model_label(MetalMtFlavor::HyMt3, Path::new("Hy-MT3-1.8B-Q4_K_M.gguf"));
+        assert!(lbl.contains("Hy-MT3-1.8B Q4_K_M"));
     }
 }

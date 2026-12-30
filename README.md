@@ -11,7 +11,7 @@
 [![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20(.exe)-24C8DB?logo=tauri)](https://tauri.app/)
 [![Vulkan GPU](https://img.shields.io/badge/Inference-Vulkan%20%7C%20Metal%20%7C%20CPU-7C3AED)](#tối-ưu-phần-cứng--hiệu-năng)
 [![Multi-Room](https://img.shields.io/badge/Architecture-Multi--Room%20(24%20phòng)-10B981)](#kiến-trúc-đa-phòng-multi-room)
-[![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.6%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
+[![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.7%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
 
 [Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng nổi bật](#-tính-năng-nổi-bật) · [Giao diện thực tế](#-giao-diện-thực-tế) · [So sánh Model](#-so-sánh-model-tốc-độ--chất-lượng-dịch-đo-thực-tế) · [Bộ Model AI](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-2026) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
 
@@ -49,8 +49,8 @@ Hệ thống hỗ trợ tối ưu **6 ngôn ngữ đối tác trọng điểm** 
   - Thu trực tiếp âm thanh loa hệ thống (**WASAPI Loopback** trên Windows / **CoreAudio** trên macOS) hoặc Micro bàn hội trường.
   - Thu từ xa qua trình duyệt Chrome (**Âm thanh Tab / YouTube** hoặc **Micro laptop**) bằng `AudioWorkletNode` chạy luồng audio riêng, không bị bóp khi chuyển tab.
 - **📦 Đóng gói gọn nhẹ, 0 DLL rời (2 phiên bản GPU & CPU-Universal):**
-  - **Bản GPU Vulkan** [DAU-Voice-1.1.6-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`14,70 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
-  - **Bản CPU-Universal** [DAU-Voice-1.1.6-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`10,08 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
+  - **Bản GPU Vulkan** [DAU-Voice-1.1.7-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~14,7 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
+  - **Bản CPU-Universal** [DAU-Voice-1.1.7-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~10,1 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
 
 ---
 
@@ -177,35 +177,35 @@ Toàn bộ bộ model Offline tinh gọn cho 6 ngôn ngữ chính chỉ chiếm 
 
 ---
 
-### 2. Dịch thuật & Phần cứng: `Hy-MT3-1.8B` Offline (GPU vs CPU) vs `Hybrid Google Cloud`
+### 2. Dịch thuật & Lượng tử hóa: `Hy-MT3-1.8B Q8_0` vs `Q4_K_M` (GPU vs CPU) vs `Hybrid Cloud`
 
-Đo trực tiếp trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** với cùng câu chuyên ngành Kiến trúc – Kết cấu – Hội thảo:
+Đo trực tiếp trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** trên cùng **8 câu hội thảo 6 ngôn ngữ 2 chiều** (`VI → EN/JA/KO/ZH/FR`, `EN/JA/ZH → VI`):
 
-| Tiêu chí | **GPU Vulkan Offline** (`Hy-MT3-1.8B Q8_0`) | **CPU-Universal Offline** (`Hy-MT3-1.8B Q8_0`) | **Hybrid Google Cloud** *(Nghe Offline CPU + Dịch Cloud v2)* |
-|---|---|---|---|
-| **Chi phí vận hành** | **`0đ` mãi mãi** | **`0đ` mãi mãi** | ~15–25k VNĐ / buổi 2 tiếng *(chỉ tốn phí dịch, STT vẫn `0đ`)* |
-| **Yêu cầu Internet** | **Không cần (100% Offline)** | **Không cần (100% Offline)** | Cần Wi-Fi/mạng dây *(tự dự phòng về `Hy-MT3` nếu rớt mạng!)* |
-| **Độ trễ dịch `VI → EN`** | **`1,12 – 1,55s`** *(chữ đầu `0,7s`)* | `4,20s` *(~2,0–2,5s với `Q4_K_M`)* | **`0,15 – 0,31s`** |
-| **Độ trễ dịch `EN → VI`** | **`1,67s`** | `4,62s` | **`0,17 – 0,19s`** |
-| **Độ trễ dịch `VI → ZH / FR / JA / KO`** | **`1,26 – 2,00s`** (`15,5–24,4 tok/s`) | `4,5 – 6,0s` | **`0,20 – 0,30s`** |
-| **Tài nguyên RAM / VRAM** | `282 MB` RAM · `3,1 GB` VRAM (`64°C`) | `~2,0 GB` RAM · `0 GB` VRAM | `~270 MB` RAM · `0 MB` model dịch |
-| **Chất lượng thuật ngữ chuyên ngành** | **Xuất sắc (9,5/10)** — áp Glossary DAU trực tiếp trong prompt | **Giống hệt bản GPU (9,5/10)** | **Tốt (8/10)** — tự nhiên nhưng không ép thuật ngữ Kiến trúc sâu bằng Offline |
+| Tiêu chí | **GPU Vulkan `Q8_0`** *(1,82 GB)* | **GPU Vulkan `Q4_K_M`** *(1,29 GB · Chính hãng Tencent)* | **CPU-Universal `Q4_K_M`** *(không card rời)* | **Hybrid Google Cloud** *(Nghe Offline CPU + Dịch Cloud)* |
+|---|---|---|---|---|
+| **Tổng bộ model 6 ngôn ngữ** | `2,41 GB` *(bỏ trùng 70k)* | **`1,91 GB`** *(giảm `608 MB`)* | **`1,91 GB`** | **`667 MB`** *(nén `.zip`: **`496 MB`**)* |
+| **Chi phí / Internet** | `0đ` · 100% Offline | **`0đ` · 100% Offline** | `0đ` · 100% Offline | ~15–25k/buổi *(tự dự phòng `Hy-MT3` nếu rớt mạng)* |
+| **Tốc độ dịch TB (8 câu 6 NN)** | `1,72s` (`22,6 tok/s`) | **`1,60s` (`25,9 tok/s`, max `41,8 tok/s`)** | **`3,79s`** *(nhanh hơn `Q8_0` `4,74s` 1,25×; `VI→EN` còn **`2,76s`**)* | **`0,15 – 0,31s`** |
+| **VRAM / RAM thực đo** | `3,47 GB` VRAM | **`2,68 GB` VRAM** *(tiết kiệm `798 MB` VRAM!)* | `~1,92 GB` RAM · `0` VRAM | `~270 MB` RAM · `0 MB` model dịch |
+| **Chất lượng thuật ngữ** | **Xuất sắc (9,5/10)** | **Ngang `Q8_0` (9,4/10)** — giữ chuẩn 100% `BCR/FAR/cross-ventilation/dầm công-xôn` | **Giống bản GPU `Q4_K_M` (9,4/10)** | **Tốt (8/10)** — tự nhiên nhưng không ép Glossary sâu bằng Offline |
+
+> **Khám phá quan trọng từ bài đo lượng tử hóa:** Toàn bộ **8 lõi nghe ASR + VAD (`667 MB`) đều đã lượng tử hóa sẵn (`int8` / `.ort quantized`)** — `71%` dung lượng nằm ở file `Hy-MT3`. Khi đổi sang **`Hy-MT3-1.8B-Q4_K_M.gguf` chính hãng Tencent** (`1,29 GB`), bộ 6 ngôn ngữ giảm còn **`1,91 GB`**, tiết kiệm gần **`800 MB` VRAM**, tăng tốc GPU lên **`25,9–41,8 tok/s`** và tăng tốc CPU thuần `VI→EN` từ `3,86s` xuống **`2,76s`** mà giữ nguyên 100% độ chuẩn thuật ngữ!
 
 #### So sánh bản dịch thực tế trên cùng câu Kiến trúc chuyên sâu
 > **Câu gốc:** *"Đồ án điều chỉnh mật độ xây dựng và hệ số sử dụng đất nhằm tối ưu thông gió đối lưu chéo cho công trình."*
-> - **Offline `Hy-MT3-1.8B Q8_0` + Từ điển DAU (`1,30s · 0đ`):**  
->   *"The project for adjusting the **building coverage ratio (BCR)** and **Floor Area Ratio (FAR)** aims to optimize **cross-ventilation** for the facility."* ✅ *(Đúng 100% thuật ngữ Kiến trúc – Quy hoạch quốc tế)*
+> - **Offline `Hy-MT3-1.8B Q8_0 / Q4_K_M` + Từ điển DAU (`1,3–1,5s · 0đ`):**  
+>   *"The design proposal for adjusting the **building coverage ratio** and **Floor Area Ratio** aims to optimize **cross-ventilation** for the facility."* ✅ *(Đúng 100% thuật ngữ Kiến trúc – Quy hoạch quốc tế)*
 > - **Google Cloud Translate v2 (`0,31s`):**  
 >   *"The project aims to adjust **building density** and **land use ratio** to optimize **cross-convection ventilation** for the building."* *(Nghĩa phổ thông, chưa chuẩn thuật ngữ chuyên ngành bằng bản Offline)*
 
-### 3. Chọn nhanh cấu hình tối ưu theo từng hội trường
+### 3. Chọn nhanh cấu hình & gói Model tối ưu theo từng hội trường
 
-| Kịch bản hội trường | Cài bản `.exe` nào? | Chọn ASR & MT nào? |
+| Kịch bản hội trường | Cài bản `.exe` nào? | Gói Model USB (`Dong-goi-Model-6-Ngon-Ngu.ps1`) |
 |---|---|---|
-| **Hội nghị quốc tế lớn tại DAU (máy có GPU rời ≥ 4 GB VRAM)** | `DAU-Voice-1.1.6-x64-setup.exe` | **BKAI-GipFormer 70M** + **Offline `Hy-MT3 Q8_0`** (`0đ`, `1,1–2,0s/câu`, chuẩn thuật ngữ) |
-| **Laptop hội trường không có card rời + có Wi-Fi/mạng dây** | `DAU-Voice-1.1.6-x64-CPU-setup.exe` | **BKAI-GipFormer 70M** + **Hybrid Google Cloud** (`0,15–0,31s/câu`, không cần GPU, tự dự phòng nếu rớt mạng) |
-| **Laptop không card rời + hội trường mất mạng hoàn toàn** | `DAU-Voice-1.1.6-x64-CPU-setup.exe` | **BKAI-GipFormer 70M** + **Offline `Hy-MT3-1.8B-Q4_K_M`** (`0đ`, 1 cặp ngôn ngữ chính) |
-| **Sự kiện có yếu tố thương mại thu phí** | GPU hoặc CPU tùy máy | Chuyển ASR sang **`Zipformer-70k (Apache-2.0)`** trong mục **Cài đặt** |
+| **Hội nghị lớn (PC có GPU rời ≥ 4 GB VRAM)** | `DAU-Voice-1.1.7-x64-setup.exe` | `-Profile StandardGPU` (`2,41 GB`, `Q8_0`) hoặc **`-Profile CompactCPU`** (`1,91 GB`, `Q4_K_M` — tiết kiệm `800 MB` VRAM & nhanh hơn) |
+| **Laptop hội trường không card rời + có Wi-Fi** | `DAU-Voice-1.1.7-x64-CPU-setup.exe` | **`-Profile HybridNoMT`** (**`667 MB`** / nén `.zip` **`496 MB`**) + Hybrid Google Cloud (`0,15–0,31s/câu`) |
+| **Laptop không card rời + mất mạng hoàn toàn** | `DAU-Voice-1.1.7-x64-CPU-setup.exe` | **`-Profile CompactCPU`** (`1,91 GB`, `Hy-MT3 Q4_K_M` `~2,8–3,8s/câu`, 1 cặp ngôn ngữ chính) |
+| **Sự kiện thương mại thu phí (`Apache-2.0`)** | GPU hoặc CPU tùy máy | Thêm cờ `-IncludeCommercial70k` và chuyển ASR sang **`Zipformer-70k`** trong **Cài đặt** |
 
 ---
 
@@ -235,8 +235,8 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 
 | Phiên bản | File cài đặt | Dung lượng | Dùng cho máy nào? |
 |---|---|---|---|
-| **GPU Vulkan** | **`DAU-Voice-1.1.6-x64-setup.exe`** | 14,70 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `1,1–2,0s/câu`). |
-| **CPU-Universal** | **`DAU-Voice-1.1.6-x64-CPU-setup.exe`** | 10,08 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; kết hợp **Hybrid Google Cloud** đạt `0,15–0,31s/câu`, hoặc chạy Offline CPU hoàn toàn). |
+| **GPU Vulkan** | **`DAU-Voice-1.1.7-x64-setup.exe`** | ~14,7 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `1,1–2,0s/câu`, hỗ trợ cả `Q8_0` & `Q4_K_M`). |
+| **CPU-Universal** | **`DAU-Voice-1.1.7-x64-CPU-setup.exe`** | ~10,1 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; dùng gói `HybridNoMT` `667 MB` hoặc `CompactCPU` `1,91 GB`). |
 
 2. Chạy bộ cài → `Next` → `Install` (không cần quyền Admin, mất ~5 giây).
 3. **Để chạy 100% Offline:** Chép thư mục `models\` (~2,50 GB gồm 6 ngôn ngữ ở bảng trên; với máy không card rời ưu tiên bản `Hy-MT3-1.8B-Q4_K_M.gguf` ~1,1 GB) vào:
@@ -271,7 +271,7 @@ cargo build --release
 ./target/release/auravoice-rs --port 18888
 ```
 
-#### Chạy bộ Unit Test (42 tests)
+#### Chạy bộ Unit Test (44 tests)
 ```powershell
 cargo test --release --features windows-vulkan
 ```
@@ -283,7 +283,7 @@ cd desktop-tauri
 npm install
 npx tauri build --bundles nsis
 ```
-File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_1.1.6_x64-setup.exe`.
+File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_1.1.7_x64-setup.exe`.
 
 ### Chia sẻ ra Internet cho các phòng khác (Cloudflare Tunnel)
 Để laptop ở các hội trường khác hoặc điện thoại 4G truy cập được Server trung tâm mà không cần mở port modem:

@@ -86,32 +86,18 @@ impl DiscoveredModels {
                 if top.is_file() { Some(top) } else { None }
             });
 
-        // Prefer highest-fidelity Hy-MT3 / Hy-MT2 1.8B GGUF (Q8_0 > Q6_K > Q4_K_M)
+        // Prefer highest-fidelity Hy-MT3 / Hy-MT2 1.8B GGUF (Q8_0 > Q6_K > Q4_K_M > IQ4_XS),
+        // or honor `DAU_HYMT_PREFER=q4|q6|q8` (useful for CPU-only PCs & A/B testing).
+        let prefer_env = std::env::var("DAU_HYMT_PREFER").ok();
         let find_best_hymt_18b = |dir: &Path| -> Option<PathBuf> {
-            for preferred in [
-                "Hy-MT3-1.8B-Q8_0.gguf",
-                "Hy-MT3-1.8B-Q6_K.gguf",
-                "Hy-MT3-1.8B-Q4_K_M.gguf",
-                "Hy-MT2-1.8B-Q8_0.gguf",
-                "Hy-MT2-1.8B-Q6_K.gguf",
-                "Hy-MT2-1.8B-Q4_K_M.gguf",
-            ] {
-                let p = dir.join(preferred);
-                if p.is_file() {
-                    return Some(p);
-                }
-            }
-            std::fs::read_dir(dir)
+            let names: Vec<String> = std::fs::read_dir(dir)
                 .ok()?
                 .flatten()
-                .map(|e| e.path())
-                .find(|p| {
-                    p.is_file()
-                        && p.extension()
-                            .and_then(|s| s.to_str())
-                            .map(|ext| ext.eq_ignore_ascii_case("gguf"))
-                            .unwrap_or(false)
-                })
+                .filter(|e| e.path().is_file())
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect();
+            let chosen = pick_hymt_18b_filename(&names, prefer_env.as_deref())?;
+            Some(dir.join(chosen))
         };
 
         let hy_mt2_gguf = dir_if("hy-mt3-1.8b-gguf")
@@ -189,6 +175,41 @@ impl DiscoveredModels {
             hy_mt15_7b_gguf,
         }
     }
+}
+
+/// Choose best Hy-MT3 / Hy-MT2 1.8B GGUF filename from a directory listing, supporting
+/// official Tencent hyphen names (`Hy-MT3-1.8B-Q4_K_M.gguf`), imatrix dot names
+/// (`Hy-MT3-1.8B.i1-Q4_K_M.gguf`), and optional `DAU_HYMT_PREFER=q4|q6|q8`.
+pub fn pick_hymt_18b_filename(names: &[String], prefer: Option<&str>) -> Option<String> {
+    let ggufs: Vec<&String> = names
+        .iter()
+        .filter(|n| n.to_ascii_lowercase().ends_with(".gguf"))
+        .collect();
+    if ggufs.is_empty() {
+        return None;
+    }
+    let pref = prefer.unwrap_or("").trim().to_ascii_lowercase();
+    let quant_order: &[&str] = if pref.starts_with("iq4") {
+        &["iq4_xs", "q4_k_m", "q5_k_m", "q6_k", "q8_0"]
+    } else if pref.starts_with("q4") {
+        &["q4_k_m", "iq4_xs", "q5_k_m", "q6_k", "q8_0"]
+    } else if pref.starts_with("q6") {
+        &["q6_k", "q8_0", "q5_k_m", "q4_k_m", "iq4_xs"]
+    } else {
+        &["q8_0", "q6_k", "q5_k_m", "q4_k_m", "iq4_xs"]
+    };
+
+    for family in ["mt3", "mt2", ""] {
+        for q in quant_order {
+            if let Some(found) = ggufs.iter().find(|n| {
+                let low = n.to_ascii_lowercase();
+                (family.is_empty() || low.contains(family)) && low.contains(q)
+            }) {
+                return Some((*found).clone());
+            }
+        }
+    }
+    Some(ggufs[0].clone())
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -493,5 +514,31 @@ mod tests {
         let bom_json = "\u{FEFF}{\"google_api_key\": \"AIzaTestKey123\", \"providers\": {\"google\": {\"api_key\": \"AIzaTestKey123\"}}}";
         let cfg = SharedCloudConfig::parse_json_str(bom_json);
         assert_eq!(cfg.google_api_key, "AIzaTestKey123");
+    }
+
+    #[test]
+    fn test_pick_hymt_18b_filename_and_prefer_env() {
+        let files = vec![
+            "Hy-MT3-1.8B-Q4_K_M.gguf".to_string(),
+            "Hy-MT3-1.8B-Q8_0.gguf".to_string(),
+            "Hy-MT3-1.8B.i1-Q6_K.gguf".to_string(),
+        ];
+        assert_eq!(
+            pick_hymt_18b_filename(&files, None).as_deref(),
+            Some("Hy-MT3-1.8B-Q8_0.gguf")
+        );
+        assert_eq!(
+            pick_hymt_18b_filename(&files, Some("q4")).as_deref(),
+            Some("Hy-MT3-1.8B-Q4_K_M.gguf")
+        );
+        assert_eq!(
+            pick_hymt_18b_filename(&files, Some("q6")).as_deref(),
+            Some("Hy-MT3-1.8B.i1-Q6_K.gguf")
+        );
+        let imat_only = vec!["Hy-MT3-1.8B.i1-IQ4_XS.gguf".to_string()];
+        assert_eq!(
+            pick_hymt_18b_filename(&imat_only, None).as_deref(),
+            Some("Hy-MT3-1.8B.i1-IQ4_XS.gguf")
+        );
     }
 }

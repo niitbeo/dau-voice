@@ -606,7 +606,7 @@ async fn api_list_rooms(State(manager): State<Arc<RoomManager>>) -> impl IntoRes
         "total_audience": total_audience,
         "active_rooms": active_rooms,
         "rss_mb": current_rss_mb(),
-        "metal_mt_model": manager.core.metal_mt.as_ref().map(|m| m.flavor().label()).unwrap_or("Không có"),
+        "metal_mt_model": manager.core.metal_mt.as_ref().map(|m| m.label()).unwrap_or("Không có"),
         "has_google_key": manager.core.cloud_mt.has_google_key(),
         "admin_token": manager.core.admin_token.as_deref().unwrap_or(""),
     }))
@@ -778,7 +778,7 @@ async fn api_health(
         "binary_size_mb": current_binary_size_mb(),
         "metal_mt_available": state.metal_mt.is_some(),
         "metal_mt_loaded": state.metal_mt.as_ref().map(|m| m.is_loaded()).unwrap_or(false),
-        "metal_mt_model": state.metal_mt.as_ref().map(|m| m.flavor().label()).unwrap_or("Không có"),
+        "metal_mt_model": state.metal_mt.as_ref().map(|m| m.label()).unwrap_or("Không có"),
         "has_google_key": state.cloud_mt.has_google_key(),
         "has_soniox_key": !state.cloud_cfg.soniox_api_key.is_empty(),
         "has_gemini_key": has_gemini,

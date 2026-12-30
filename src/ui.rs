@@ -1448,7 +1448,7 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
 
     <label for="sel-mt">Chế độ dịch</label>
     <select id="sel-mt">
-      <option value="offline-metal">Ngoại tuyến Thông minh — Hy-MT3 Q8_0 (102 NN • 0đ, Khuyên dùng)</option>
+      <option value="offline-metal">Ngoại tuyến Thông minh — Hy-MT3 1.8B (102 NN • 0đ, Khuyên dùng)</option>
       <option value="offline-gemmax2">Ngoại tuyến GemmaX2-2B — 1 model nhẹ RAM (0đ)</option>
       <option value="offline-hymt7b">Ngoại tuyến HY-MT1.5-7B — Sát nghĩa báo chí (cần GPU rời / Mac 16GB)</option>
       <option value="two-pass-hybrid">Nhanh + Tự chuẩn hóa thuật ngữ (Có phí API Google)</option>
