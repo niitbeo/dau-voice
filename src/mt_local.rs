@@ -742,14 +742,60 @@ fn clean_mt_output(raw: &str) -> String {
     trimmed
 }
 
-/// Guard against 1.8B Hy-MT3 copying previous Vietnamese target translations verbatim
-/// when translating from CJK sources (`JA/KO/ZH -> VI`): omit bilingual `=> prev_mt` echo context
-/// for CJK source languages while preserving bilingual context for Latin/Vietnamese sources.
-fn sanitize_context_for_hymt(src_lang: &str, _tgt_lang: &str, context_prev: &[String]) -> Vec<String> {
-    if matches!(src_lang, "jpn_Jpan" | "kor_Hang" | "zho_Hans" | "zho_Hant") {
+/// Guard against 1.8B Hy-MT3 copying previous translations verbatim when translating
+/// FROM or TO CJK languages (`JA/KO/ZH <-> VI/EN`): omit bilingual `=> prev_mt` echo context
+/// for CJK source OR target pairs (while keeping glossary + domain hint intact).
+fn sanitize_context_for_hymt(src_lang: &str, tgt_lang: &str, context_prev: &[String]) -> Vec<String> {
+    let is_cjk = |l: &str| matches!(l, "jpn_Jpan" | "kor_Hang" | "zho_Hans" | "zho_Hant");
+    if is_cjk(src_lang) || is_cjk(tgt_lang) {
         return Vec::new();
     }
     context_prev.to_vec()
+}
+
+/// Collapse degenerate 1.8B MT phrase repetition loops (e.g. `"Từ 94 đến 98 đến 98 đến 98"` -> `"Từ 94 đến 98"`).
+fn collapse_mt_phrase_loops(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.len() < 6 {
+        return text.to_string();
+    }
+    let norm = |w: &str| -> String {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let mut out: Vec<&str> = Vec::with_capacity(words.len());
+    let mut i = 0usize;
+    while i < words.len() {
+        let mut collapsed = false;
+        for span in [3usize, 2, 1] {
+            if i + span * 3 <= words.len() {
+                let pat: Vec<String> = (0..span).map(|k| norm(words[i + k])).collect();
+                if pat.iter().any(|p| p.is_empty()) {
+                    continue;
+                }
+                let mut reps = 1usize;
+                while i + (reps + 1) * span <= words.len() {
+                    let ok = (0..span).all(|k| norm(words[i + reps * span + k]) == pat[k]);
+                    if ok {
+                        reps += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if reps >= 3 {
+                    out.extend_from_slice(&words[i..i + span]);
+                    i += reps * span;
+                    collapsed = true;
+                    break;
+                }
+            }
+        }
+        if !collapsed {
+            out.push(words[i]);
+            i += 1;
+        }
+    }
+    out.join(" ")
 }
 
 /// Belt-and-suspenders post-guard: if local MT echoes a verbatim >=28-char tail from any
@@ -951,7 +997,8 @@ fn run_metal_translation(
         0.0
     };
     let raw_text = String::from_utf8_lossy(&raw_bytes).to_string();
-    let translation = strip_context_echo(&clean_mt_output(&raw_text), context_prev);
+    let translation =
+        collapse_mt_phrase_loops(&strip_context_echo(&clean_mt_output(&raw_text), context_prev));
 
     Ok(MetalTranslationResult {
         translation,
@@ -973,8 +1020,8 @@ pub fn metal_supports_lang(code: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_gemmax2_prompt, build_hymt2_prompt, metal_supports_lang, sanitize_context_for_hymt,
-        strip_context_echo, MetalMtFlavor,
+        build_gemmax2_prompt, build_hymt2_prompt, collapse_mt_phrase_loops, metal_supports_lang,
+        sanitize_context_for_hymt, strip_context_echo, MetalMtFlavor,
     };
 
     #[test]
@@ -982,12 +1029,21 @@ mod tests {
         let ctx = vec![
             "共有したり => cứ mỗi lần gặp những khoảnh khắc như vậy, tôi cũng thấy rằng đây đúng là điều rất quan trọng".to_string(),
         ];
-        // CJK sources must drop bilingual target-echo context to prevent 1.8B verbatim copy
+        // Both CJK sources AND CJK targets must drop bilingual echo context to prevent 1.8B verbatim copy
         assert!(sanitize_context_for_hymt("jpn_Jpan", "vie_Latn", &ctx).is_empty());
         assert!(sanitize_context_for_hymt("kor_Hang", "vie_Latn", &ctx).is_empty());
         assert!(sanitize_context_for_hymt("zho_Hans", "vie_Latn", &ctx).is_empty());
+        assert!(sanitize_context_for_hymt("vie_Latn", "jpn_Jpan", &ctx).is_empty());
+        assert!(sanitize_context_for_hymt("vie_Latn", "kor_Hang", &ctx).is_empty());
+        assert!(sanitize_context_for_hymt("vie_Latn", "zho_Hans", &ctx).is_empty());
         // Vietnamese -> English keeps full bilingual context
         assert_eq!(sanitize_context_for_hymt("vie_Latn", "eng_Latn", &ctx).len(), 1);
+
+        // Collapse degenerate MT repetition loops (FR -> VI "đến 98" × 3)
+        assert_eq!(
+            collapse_mt_phrase_loops("Từ 94 đến 98 đến 98 đến 98 bạn có quy trình tiếng Anh"),
+            "Từ 94 đến 98 bạn có quy trình tiếng Anh"
+        );
 
         // Post-guard strips verbatim tail echoed from previous translation
         let echoed = "Như tôi đã nói, việc tạo ra khu phố đó cũng là công việc của tôi, cứ mỗi lần gặp những khoảnh khắc như vậy, tôi cũng thấy rằng đây đúng là điều rất quan trọng";

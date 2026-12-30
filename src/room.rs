@@ -988,7 +988,60 @@ impl AppState {
                         ))
                     }
                 }
-                Err(e) => Err(e),
+                Err(e) => {
+                    // Resilience failover: if auditorium Wi-Fi / Google Cloud fails mid-conference
+                    // and a local offline GPU/CPU Hy-MT3 model is available, seamlessly keep translating offline!
+                    if let Some(metal) = selected_metal.as_ref() {
+                        tracing::warn!(
+                            "Cloud MT failed ({e}) — auto-failing over to local offline MT so live subtitles never drop"
+                        );
+                        let (fb_glossary, fb_domain) = {
+                            let brain = self.brain.lock().await;
+                            let pairs = brain.match_pass1_glossary(&clean, &src_lang, &tgt_lang);
+                            let dom = brain.domain_prompt_hint(&src_lang, &tgt_lang);
+                            (pairs, dom)
+                        };
+                        let cancel_fb = Arc::new(AtomicU64::new(0));
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(20),
+                            metal.translate_with_priority(
+                                clean.clone(),
+                                src_lang.clone(),
+                                tgt_lang.clone(),
+                                fb_glossary,
+                                pass1_ctx.clone(),
+                                fb_domain,
+                                None,
+                                MtPriority::Pass1,
+                                Some((cancel_fb.clone(), 0)),
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(Ok(res)) => {
+                                self.usage
+                                    .add_local_translate_chars(clean.chars().count() as u64);
+                                if res.tokens > 0 {
+                                    self.usage.add_local_metal_tokens(res.tokens as u64);
+                                }
+                                self.broadcast_usage();
+                                Ok((
+                                    res.translation,
+                                    res.total_ms,
+                                    res.first_token_ms,
+                                    res.tok_per_sec,
+                                    format!("Tầng 1 • {} (Dự phòng mất mạng 0đ)", res.backend),
+                                ))
+                            }
+                            _ => {
+                                cancel_fb.store(1, Ordering::SeqCst);
+                                Err(e)
+                            }
+                        }
+                    } else {
+                        Err(e)
+                    }
+                }
             }
         };
 
@@ -2385,9 +2438,14 @@ impl AppState {
         let off_commit_task = tokio::spawn(async move {
             let mut pending: Option<(String, String, String, f64)> = None;
             loop {
-                let next_item = if pending.is_some() {
+                let next_item = if let Some((ref p_txt, _, _, _)) = pending {
+                    let wait_ms = if p_txt.split_whitespace().count() <= 2 {
+                        3000
+                    } else {
+                        1600
+                    };
                     match tokio::time::timeout(
-                        std::time::Duration::from_millis(1600),
+                        std::time::Duration::from_millis(wait_ms),
                         off_commit_rx.recv(),
                     )
                     .await
@@ -2396,6 +2454,10 @@ impl AppState {
                         Ok(None) => None,
                         Err(_) => {
                             if let Some((txt, det, tl, asr_ms)) = pending.take() {
+                                // Drop lone 1-word dangling hesitation ("ĐỂ", "THÌ", "VÀ") if speaker stopped
+                                if txt.split_whitespace().count() == 1 && ends_with_dangling_tail(&txt) {
+                                    continue;
+                                }
                                 mt_stab_commit.lock().await.reset();
                                 extra_stabs_commit.lock().await.clear();
                                 if let Err(e) = st_off_commit

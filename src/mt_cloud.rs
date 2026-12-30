@@ -24,6 +24,8 @@ impl CloudTranslator {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .pool_max_idle_per_host(16)
+            .pool_idle_timeout(std::time::Duration::from_secs(45))
+            .tcp_keepalive(std::time::Duration::from_secs(30))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -100,14 +102,33 @@ impl CloudTranslator {
                 body["source"] = serde_json::json!(s);
             }
             let url = "https://translation.googleapis.com/language/translate/v2";
-            let resp = self
-                .client
-                .post(url)
-                .header("x-goog-api-key", paid_key.trim())
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| anyhow!("Google Cloud Translate network error: {}", e.without_url()))?;
+            let mut last_err: Option<anyhow::Error> = None;
+            let mut resp_opt = None;
+            for attempt in 0..2 {
+                match self
+                    .client
+                    .post(url)
+                    .header("x-goog-api-key", paid_key.trim())
+                    .json(&body)
+                    .send()
+                    .await
+                {
+                    Ok(r) => {
+                        resp_opt = Some(r);
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = Some(anyhow!("Google Cloud Translate network error: {}", e.without_url()));
+                        if attempt == 0 {
+                            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                        }
+                    }
+                }
+            }
+            let resp = match resp_opt {
+                Some(r) => r,
+                None => return Err(last_err.unwrap_or_else(|| anyhow!("Google Cloud Translate network error"))),
+            };
             let status = resp.status();
             if status.is_success() {
                 let v: serde_json::Value = resp

@@ -1238,6 +1238,12 @@ pub fn clean_spoken_for_mt_with_ctx(text: &str, src_lang: &str, ai_domain_active
     for (wrong, right) in [
         ("a i", "AI"),
         ("rum tín dụng", "room tín dụng"),
+        ("zoom tín dụng", "room tín dụng"),
+        ("run tín dụng", "room tín dụng"),
+        ("rung tín dụng", "room tín dụng"),
+        ("inter disciclinary", "interdisciplinary"),
+        ("inter disciplinary", "interdisciplinary"),
+        ("interplandery", "interdisciplinary"),
         ("cha gbt", "ChatGPT"),
         ("chat gbt", "ChatGPT"),
         ("chát gbt", "ChatGPT"),
@@ -1306,7 +1312,11 @@ pub fn clean_spoken_for_mt_with_ctx(text: &str, src_lang: &str, ai_domain_active
     let sentence_has_ai_ctx = ai_domain_active
         || s_low.contains("trí tuệ nhân tạo")
         || s_low.contains("công nghệ")
+        || s_low.contains("công cụ")
         || s_low.contains("mô hình")
+        || s_low.contains("sử dụng")
+        || s_low.contains("ứng dụng")
+        || s_low.contains("hệ thống")
         || s_low.contains("chatgpt")
         || s_low.contains("tạo sinh")
         || s_low.contains("thuật toán")
@@ -2828,6 +2838,18 @@ mod tests {
         assert_eq!(
             clean_spoken_for_mt("giai đoạn năm hai nghìn hai mươi sáu và rum tín dụng", "vie_Latn"),
             "giai đoạn năm 2026 và room tín dụng"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("áp dụng zoom tín dụng và run tín dụng", "vie_Latn"),
+            "áp dụng room tín dụng và room tín dụng"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("được những thứ mình đang sử dụng đấy là ai còn bây giờ", "vie_Latn"),
+            "được những thứ mình đang sử dụng đấy là AI còn bây giờ"
+        );
+        assert_eq!(
+            clean_spoken_for_mt("chữ y là inter disciclinary là văn hóa hợp tác đa ngành", "vie_Latn"),
+            "chữ y là interdisciplinary là văn hóa hợp tác đa ngành"
         );
         assert_eq!(
             clean_spoken_for_mt("từ năm một nghìn chín trăm chín mươi lăm đến năm hai nghìn không trăm mười tám.", "vie_Latn"),

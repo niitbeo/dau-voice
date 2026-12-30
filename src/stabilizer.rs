@@ -483,6 +483,9 @@ const INSEPARABLE_VI_COMPOUNDS: &[(&str, &str)] = &[
     ("chứng", "khoán"), ("bất", "động"), ("động", "sản"), ("tiền", "tệ"), ("tỷ", "giá"),
     ("trái", "phiếu"), ("cổ", "phiếu"), ("lợi", "nhuận"), ("chi", "phí"), ("doanh", "thu"),
     ("khách", "hàng"), ("sản", "phẩm"), ("dịch", "vụ"), ("cạnh", "tranh"), ("pháp", "lý"),
+    ("chữ", "cái"), ("y", "dài"), ("ai", "trong"), ("tín", "dụng"), ("gần", "như"),
+    ("phòng", "cháy"), ("chữa", "cháy"), ("quy", "chuẩn"), ("tiêu", "chuẩn"),
+    ("đột", "quỵ"), ("nhồi", "máu"), ("cơ", "tim"), ("ung", "thư"),
     ("thay", "vì"), ("ngoài", "ra"), ("trong", "khi"), ("cho", "nên"), ("bởi", "vì"), ("tức", "là"),
 ];
 
