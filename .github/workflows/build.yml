@@ -77,12 +77,14 @@ jobs:
     env:
       LLAMA_STATIC_CRT: "1"
       RUSTFLAGS: "-C target-feature=+crt-static"
+      # Short target dir prevents Windows rc.exe 260-char MAX_PATH truncation (RC2136) in vulkan-shaders-gen
+      CARGO_TARGET_DIR: "D:\\t"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows2022-vulkan-ninja-v1
+          key: windows2022-vulkan-ninja-v2
       - uses: ilammy/msvc-dev-cmd@v1.13.0
       - name: Configure Static CRT CMake Toolchain, Ninja & LLVM
         shell: pwsh
@@ -122,7 +124,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force ci-dist | Out-Null
-          Copy-Item target/release/auravoice-rs.exe ci-dist/
+          Copy-Item "$env:CARGO_TARGET_DIR/release/auravoice-rs.exe" ci-dist/
           Compress-Archive -Path ci-dist/* -DestinationPath dau-voice-windows-x64-vulkan.zip
       - uses: actions/upload-artifact@v7.0.2
         with:
