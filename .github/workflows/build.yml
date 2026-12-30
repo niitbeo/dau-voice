@@ -73,18 +73,17 @@ jobs:
           path: dau-voice-windows-x64-cpu.zip
 
   build-windows-x64-vulkan:
-    runs-on: windows-latest
+    # Pin VS 2022 runner (windows-2025-vs2026 / CMake 4.5 has a VCEnd ExternalProject bug in ggml-vulkan)
+    runs-on: windows-2022
     env:
       LLAMA_STATIC_CRT: "1"
       RUSTFLAGS: "-C target-feature=+crt-static"
-      # Prevents MSBuild --parallel race between vulkan-shaders-gen configure & install steps
-      CMAKE_BUILD_PARALLEL_LEVEL: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-vulkan-msbuild-v1
+          key: windows2022-vulkan-v1
       - name: Configure Static CRT CMake Toolchain & LLVM
         shell: pwsh
         run: |
@@ -109,8 +108,7 @@ jobs:
           "$sdkRoot\Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           Write-Host "Vulkan SDK $ver ready."
       - name: Build release binary (Windows x64 Vulkan GPU)
-        # -j 1 sets Cargo NUM_JOBS=1 so MSBuild does not race vulkan-shaders-gen configure vs install
-        run: cargo build --release --features windows-vulkan -j 1
+        run: cargo build --release --features windows-vulkan
       - name: Package Windows Vulkan binary
         shell: pwsh
         run: |
