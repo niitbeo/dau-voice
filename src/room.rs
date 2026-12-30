@@ -302,6 +302,8 @@ pub struct AppState {
     pub pipeline: Mutex<Option<ActivePipeline>>,
     lifecycle_lock: Mutex<()>,
     backfill_inflight: Mutex<HashMap<(u64, String), Arc<tokio::sync::Notify>>>,
+    pass2_sem: Arc<tokio::sync::Semaphore>,
+    pin_guard: Mutex<(u32, Option<std::time::Instant>)>,
 
     next_entry_id: AtomicU64,
     next_client_id: AtomicU64,
@@ -410,6 +412,8 @@ impl AppState {
             pipeline: Mutex::new(None),
             lifecycle_lock: Mutex::new(()),
             backfill_inflight: Mutex::new(HashMap::new()),
+            pass2_sem: Arc::new(tokio::sync::Semaphore::new(2)),
+            pin_guard: Mutex::new((0, None)),
             next_entry_id: AtomicU64::new(1),
             next_client_id: AtomicU64::new(1),
         })
@@ -442,6 +446,55 @@ impl AppState {
                 .map(|p| constant_time_str_eq(p.trim(), expected))
                 .unwrap_or(false),
         }
+    }
+
+    /// Brute-force resistant PIN check: locks PIN attempts for 60s after 5 consecutive failures.
+    /// Returns `Ok(true)` on match, `Ok(false)` on mismatch, or `Err(retry_after_secs)` when locked out.
+    pub async fn check_pin_with_rate_limit(
+        &self,
+        provided: Option<&str>,
+    ) -> std::result::Result<bool, u64> {
+        if !self.has_pin().await {
+            return Ok(true);
+        }
+        let now = std::time::Instant::now();
+        {
+            let guard = self.pin_guard.lock().await;
+            if let Some(until) = guard.1 {
+                if now < until {
+                    return Err((until - now).as_secs().max(1));
+                }
+            }
+        }
+        if self.verify_pin(provided).await {
+            let mut guard = self.pin_guard.lock().await;
+            guard.0 = 0;
+            guard.1 = None;
+            return Ok(true);
+        }
+        let mut guard = self.pin_guard.lock().await;
+        guard.0 = guard.0.saturating_add(1);
+        if guard.0 >= 5 {
+            guard.0 = 0;
+            guard.1 = Some(now + std::time::Duration::from_secs(60));
+        }
+        Ok(false)
+    }
+
+    pub async fn set_pin(&self, new_pin: Option<String>) -> Result<()> {
+        let cleaned = new_pin
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(ref p) = cleaned {
+            if p.chars().count() < 4 || p.chars().count() > 24 {
+                return Err(anyhow!("Mã PIN chủ tọa phải dài từ 4 đến 24 ký tự."));
+            }
+        }
+        *self.room_pin.write().await = cleaned;
+        let mut guard = self.pin_guard.lock().await;
+        guard.0 = 0;
+        guard.1 = None;
+        Ok(())
     }
 
     pub async fn summary(&self) -> RoomSummary {
@@ -784,8 +837,10 @@ impl AppState {
                 (pairs, dom)
             };
 
-            let res_opt = metal
-                .translate_with_priority(
+            let cancel_mt = Arc::new(AtomicU64::new(0));
+            let res_opt = match tokio::time::timeout(
+                std::time::Duration::from_secs(20),
+                metal.translate_with_priority(
                     clean.clone(),
                     src_lang.clone(),
                     tgt_lang.clone(),
@@ -794,9 +849,18 @@ impl AppState {
                     pass1_domain,
                     Some(tok_tx),
                     MtPriority::Pass1,
-                    None,
-                )
-                .await;
+                    Some((cancel_mt.clone(), 0)),
+                ),
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    // Signal worker thread to abort decoding immediately so GPU/CPU queue frees up!
+                    cancel_mt.store(1, Ordering::SeqCst);
+                    Err(anyhow!("Dịch ngoại tuyến vượt thời gian chờ 20s (CPU/GPU đang quá tải)"))
+                }
+            };
             let _ = forwarder.await;
             match res_opt {
                 Ok(res) => {
@@ -814,7 +878,26 @@ impl AppState {
                         format!("Tầng 1 • {} (0đ Offline)", res.backend),
                     ))
                 }
-                Err(e) => Err(e),
+                Err(e) => {
+                    // Resilience fallback ONLY when NOT in strict offline-* mode (preserves Strict Offline Guarantee!)
+                    if !is_offline_mode && self.cloud_mt.has_google_key() {
+                        tracing::warn!(
+                            "Local MT failed/timed out ({e}) — auto-recovering via Google Cloud Translate"
+                        );
+                        match self.cloud_mt.translate(&clean, &src_lang, &tgt_lang).await {
+                            Ok(cr) => Ok((
+                                cr.translation,
+                                cr.total_ms,
+                                cr.total_ms,
+                                0.0,
+                                format!("Tầng 1 • {} (Dự phòng tự động)", cr.backend),
+                            )),
+                            Err(_) => Err(e),
+                        }
+                    } else {
+                        Err(e)
+                    }
+                }
             }
         } else if is_offline_mode {
             // Strict Offline Guarantee: never silently leak text over HTTP GET when user selected offline mode!
@@ -979,19 +1062,22 @@ impl AppState {
         self.fanout_to_audience(entry.clone(), vec![], ctx_prev.clone(), false)
             .await;
 
-        // Spawn non-blocking Pass-2 Zero-Slide Scientific Refiner in background!
+        // Spawn non-blocking Pass-2 Zero-Slide Scientific Refiner in background (capped at 2 concurrent per room)!
         let word_count = clean.split_whitespace().count();
         if settings.pass2_scientific && word_count >= 3 && src_lang != tgt_lang {
-            let state_bg = self.clone();
-            let entry_bg = entry.clone();
-            let ctx_bg = ctx_prev;
-            let pass2_backend = settings.pass2_backend.clone();
-            let update_led = settings.refine_update_led;
-            tokio::spawn(async move {
-                state_bg
-                    .run_pass2_refinement(entry_bg, ctx_bg, pass2_backend, update_led)
-                    .await;
-            });
+            if let Ok(permit) = self.pass2_sem.clone().try_acquire_owned() {
+                let state_bg = self.clone();
+                let entry_bg = entry.clone();
+                let ctx_bg = ctx_prev;
+                let pass2_backend = settings.pass2_backend.clone();
+                let update_led = settings.refine_update_led;
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    state_bg
+                        .run_pass2_refinement(entry_bg, ctx_bg, pass2_backend, update_led)
+                        .await;
+                });
+            }
         }
 
         Ok(entry)
@@ -2286,9 +2372,9 @@ impl AppState {
             RustAsrEngine::OfflineVad { name, .. } => name.clone(),
         };
 
-        // FIFO commit worker preserves strict chronological sentence order on Offline ASR
+        // Bounded FIFO commit worker preserves chronological order while preventing unbounded latency pileup on CPU-only PCs
         let (off_commit_tx, mut off_commit_rx) =
-            mpsc::unbounded_channel::<(String, String, String, f64)>();
+            mpsc::channel::<(String, String, String, f64)>(48);
         let st_off_commit = self.clone();
         let mt_stab = Arc::new(Mutex::new(PrefixStabilizer::new(100)));
         let extra_mt_stabs = Arc::new(Mutex::new(
@@ -2441,12 +2527,17 @@ impl AppState {
                                 turn_gen.fetch_add(1, Ordering::SeqCst);
                                 last_tr_words = 0;
                                 for clause in step.to_commit {
-                                    let _ = off_commit_tx.send((
-                                        clause,
-                                        ev.detected_lang.clone(),
-                                        tgt_l_off.clone(),
-                                        ev.asr_ms,
-                                    ));
+                                    if off_commit_tx
+                                        .try_send((
+                                            clause,
+                                            ev.detected_lang.clone(),
+                                            tgt_l_off.clone(),
+                                            ev.asr_ms,
+                                        ))
+                                        .is_err()
+                                    {
+                                        tracing::warn!("Offline ASR commit queue saturated (48) — skipped stale clause");
+                                    }
                                 }
                             }
                             if !step.rem_full.is_empty() {
@@ -2592,12 +2683,17 @@ impl AppState {
                             let norm_final = normalize_vi_caps(&ev.text);
                             let tails = clause_committer.on_final(&norm_final);
                             for tail in tails {
-                                let _ = off_commit_tx.send((
-                                    tail,
-                                    ev.detected_lang.clone(),
-                                    tgt_l_off.clone(),
-                                    ev.asr_ms,
-                                ));
+                                if off_commit_tx
+                                    .try_send((
+                                        tail,
+                                        ev.detected_lang.clone(),
+                                        tgt_l_off.clone(),
+                                        ev.asr_ms,
+                                    ))
+                                    .is_err()
+                                {
+                                    tracing::warn!("Offline ASR commit queue saturated (48) — skipped stale final");
+                                }
                             }
                         }
                     }
@@ -3193,11 +3289,20 @@ impl RoomManager {
             }
         }
 
+        let clean_pin = pin
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(ref p) = clean_pin {
+            if p.chars().count() < 4 || p.chars().count() > 24 {
+                return Err(anyhow!("Mã PIN chủ tọa phải dài từ 4 đến 24 ký tự."));
+            }
+        }
+
         let room = AppState::from_shared_core(
             &self.core,
             slug.clone(),
             display_name,
-            pin,
+            clean_pin,
             source_lang,
             target_lang,
             mt_mode,

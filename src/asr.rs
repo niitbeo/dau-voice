@@ -32,6 +32,12 @@ pub const DEFAULT_VI_CONFERENCE_HOTWORDS: &[&str] = &[
     "cộng tác",
     "cắc cớ",
     "lỗ hổng",
+    "phòng cháy chữa cháy",
+    "PCCC",
+    "thoát nạn",
+    "chống cháy lan",
+    "quy chuẩn",
+    "room tín dụng",
 ];
 
 /// SentencePiece BPE hotword encoder backed directly by the model's `tokens.txt`.
@@ -217,71 +223,66 @@ impl RustAsrEngine {
                     .zipformer_vi
                     .as_ref()
                     .ok_or_else(|| anyhow!("Không tìm thấy model zipformer-30m-streaming-vi"))?;
-                // Default "zipformer-vi" prefers BKAI-GipFormer 70M (strongest Vietnamese-English code-switch
-                // & 3-region dialect WER, CC BY-NC 4.0) with automatic fallback to Zipformer-70k (Apache-2.0).
-                // Explicit "zipformer-vi-70k-2pass" forces Zipformer-70k Pass-2.
-                let pass2_choice: Option<(&PathBuf, &str, &str)> = if asr_choice == "zipformer-vi" {
-                    models
-                        .bkai_gipformer_vi
-                        .as_ref()
-                        .map(|d| {
-                            (
-                                d,
-                                "Zipformer-VI 2-Pass (30M Live + BKAI GipFormer-70M)",
-                                "Zipformer-VI 2-Pass (30M Live + BKAI GipFormer-70M + Hotwords)",
-                            )
-                        })
-                        .or_else(|| {
-                            models.zipformer_vi_70k.as_ref().map(|d| {
-                                (
-                                    d,
-                                    "Zipformer-VI 2-Pass (30M Live + 68M 70,000h)",
-                                    "Zipformer-VI 2-Pass (30M Live + 68M 70,000h + Hotwords)",
-                                )
-                            })
-                        })
-                } else {
-                    models.zipformer_vi_70k.as_ref().map(|d| {
-                        (
+                // Default "zipformer-vi" tries BKAI-GipFormer 70M (CC BY-NC 4.0) FIRST, then falls back
+                // cleanly to Zipformer-70k (Apache-2.0) if BKAI is missing OR corrupted, before falling
+                // back to 30M single-pass. Explicit "zipformer-vi-70k-2pass" uses Zipformer-70k only.
+                let mut candidates: Vec<(&PathBuf, &str, &str)> = Vec::new();
+                if asr_choice == "zipformer-vi" {
+                    if let Some(d) = models.bkai_gipformer_vi.as_ref() {
+                        candidates.push((
                             d,
-                            "Zipformer-VI 2-Pass (30M Live + 68M 70,000h)",
-                            "Zipformer-VI 2-Pass (30M Live + 68M 70,000h + Hotwords)",
-                        )
-                    })
-                };
+                            "Zipformer-VI 2-Pass (30M Live + BKAI GipFormer-70M)",
+                            "Zipformer-VI 2-Pass (30M Live + BKAI GipFormer-70M + Hotwords)",
+                        ));
+                    }
+                }
+                if let Some(d) = models.zipformer_vi_70k.as_ref() {
+                    candidates.push((
+                        d,
+                        "Zipformer-VI 2-Pass (30M Live + 68M 70,000h)",
+                        "Zipformer-VI 2-Pass (30M Live + 68M 70,000h + Hotwords)",
+                    ));
+                }
 
-                if let Some((dir_pass2, live_label, full_label)) = pass2_choice {
-                    if let Ok((offline_70k, hotword_encoder)) =
-                        Self::load_offline_transducer_recognizer(dir_pass2, threads)
-                    {
-                        if let Self::OnlineStreaming {
-                            recognizer: online,
-                            stream,
-                            last_partial,
-                            ..
-                        } = Self::load_online_transducer(live_label, "vie_Latn", dir_30m, threads)?
-                        {
-                            let default_phrases: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
-                                .iter()
-                                .map(|s| s.to_string())
-                                .collect();
-                            let hotwords_encoded = hotword_encoder.encode_phrases(&default_phrases);
-                            tracing::info!(
-                                "{full_label} BPE Hotwords active ({} phrases)",
-                                hotwords_encoded.lines().count()
-                            );
-                            return Ok(Self::HybridViTwoPass {
-                                name: full_label.to_string(),
-                                lang: "vie_Latn".to_string(),
-                                online,
+                for (dir_pass2, live_label, full_label) in candidates {
+                    match Self::load_offline_transducer_recognizer(dir_pass2, threads) {
+                        Ok((offline_70k, hotword_encoder)) => {
+                            if let Self::OnlineStreaming {
+                                recognizer: online,
                                 stream,
-                                offline_70k,
-                                hotword_encoder,
-                                hotwords_encoded,
-                                utterance_pcm: Vec::with_capacity(64_000),
-                                speech_started: false,
                                 last_partial,
-                            });
+                                ..
+                            } = Self::load_online_transducer(live_label, "vie_Latn", dir_30m, threads)?
+                            {
+                                let default_phrases: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
+                                    .iter()
+                                    .map(|s| s.to_string())
+                                    .collect();
+                                let hotwords_encoded = hotword_encoder.encode_phrases(&default_phrases);
+                                tracing::info!(
+                                    "{full_label} BPE Hotwords active ({} phrases)",
+                                    hotwords_encoded.lines().count()
+                                );
+                                return Ok(Self::HybridViTwoPass {
+                                    name: full_label.to_string(),
+                                    lang: "vie_Latn".to_string(),
+                                    online,
+                                    stream,
+                                    offline_70k,
+                                    hotword_encoder,
+                                    hotwords_encoded,
+                                    utterance_pcm: Vec::with_capacity(64_000),
+                                    speech_started: false,
+                                    last_partial,
+                                });
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                "Không nạp được Pass-2 ({}) tại {}: {e} — tự chuyển sang model dự phòng tiếp theo",
+                                full_label,
+                                dir_pass2.display()
+                            );
                         }
                     }
                 }

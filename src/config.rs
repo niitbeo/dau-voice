@@ -148,12 +148,28 @@ impl DiscoveredModels {
                     })
             });
 
+        let has_transducer_files = |d: &Path| -> bool {
+            d.join("tokens.txt").is_file()
+                && std::fs::read_dir(d)
+                    .ok()
+                    .map(|rd| {
+                        rd.flatten().any(|e| {
+                            e.file_name()
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .ends_with(".onnx")
+                        })
+                    })
+                    .unwrap_or(false)
+        };
         let zipformer_vi = dir_if("zipformer-30m-streaming-vi")
             .or_else(|| dir_if("sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"));
         let zipformer_vi_70k = dir_if("sherpa-onnx-zipformer-vi-int8-2025-04-20")
-            .or_else(|| dir_if("sherpa-onnx-zipformer-vi-2025-04-20"));
+            .or_else(|| dir_if("sherpa-onnx-zipformer-vi-2025-04-20"))
+            .filter(|d| has_transducer_files(d));
         let bkai_gipformer_vi = dir_if("bkai-gipformer-vi-int8")
-            .or_else(|| dir_if("bkai-gipformer-rs"));
+            .or_else(|| dir_if("bkai-gipformer-rs"))
+            .filter(|d| has_transducer_files(d));
 
         Self {
             cache_root,

@@ -103,6 +103,34 @@ fn extract_room_pin(
         .filter(|s| !s.is_empty())
 }
 
+fn extract_cookie_token(headers: &axum::http::HeaderMap) -> Option<String> {
+    let raw = headers.get(header::COOKIE).and_then(|v| v.to_str().ok())?;
+    for part in raw.split(';') {
+        if let Some((k, v)) = part.trim().split_once('=') {
+            if k.trim() == "dau_admin_token" && !v.trim().is_empty() {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// True ONLY for genuine direct localhost requests (NEVER when proxied through Cloudflare Tunnel
+/// or any reverse proxy that attaches `cf-connecting-ip` / `x-forwarded-for` / `x-real-ip` / `forwarded`).
+fn is_direct_loopback(peer: SocketAddr, headers: &axum::http::HeaderMap) -> bool {
+    if !peer.ip().is_loopback() {
+        return false;
+    }
+    const PROXY_HEADERS: &[&str] = &[
+        "cf-connecting-ip",
+        "x-forwarded-for",
+        "x-real-ip",
+        "forwarded",
+        "true-client-ip",
+    ];
+    !PROXY_HEADERS.iter().any(|h| headers.contains_key(*h))
+}
+
 fn has_valid_admin_token_headers(
     manager: &RoomManager,
     headers: &axum::http::HeaderMap,
@@ -124,6 +152,11 @@ fn has_valid_admin_token_headers(
             if constant_time_eq(tok.trim().as_bytes(), expected.as_bytes()) {
                 return true;
             }
+        }
+    }
+    if let Some(tok) = extract_cookie_token(headers) {
+        if constant_time_eq(tok.as_bytes(), expected.as_bytes()) {
+            return true;
         }
     }
     if let Some(tok) = params.get("token") {
@@ -162,19 +195,29 @@ async fn check_room_pin_or_403(
         return Ok(());
     }
     let pin = extract_room_pin(headers, params);
-    if room.verify_pin(pin.as_deref()).await {
-        return Ok(());
+    match room.check_pin_with_rate_limit(pin.as_deref()).await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "ok": false,
+                "pin_required": true,
+                "room_id": room.room_id,
+                "error": "Phòng này yêu cầu mã PIN chủ tọa để điều khiển."
+            })),
+        )
+            .into_response()),
+        Err(retry_after) => Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "ok": false,
+                "pin_locked_out": true,
+                "retry_after_secs": retry_after,
+                "error": format!("Nhập sai mã PIN quá nhiều lần. Vui lòng thử lại sau {retry_after} giây.")
+            })),
+        )
+            .into_response()),
     }
-    Err((
-        StatusCode::FORBIDDEN,
-        Json(serde_json::json!({
-            "ok": false,
-            "pin_required": true,
-            "room_id": room.room_id,
-            "error": "Phòng này yêu cầu mã PIN chủ tọa để điều khiển."
-        })),
-    )
-        .into_response())
 }
 
 fn is_loopback_origin(origin: &str) -> bool {
@@ -212,7 +255,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn extract_admin_token(req: &Request) -> Option<String> {
+fn extract_explicit_header_token(req: &Request) -> Option<String> {
     if let Some(val) = req.headers().get("x-admin-token").and_then(|v| v.to_str().ok()) {
         let t = val.trim();
         if !t.is_empty() {
@@ -231,6 +274,10 @@ fn extract_admin_token(req: &Request) -> Option<String> {
             }
         }
     }
+    None
+}
+
+fn extract_query_token(req: &Request) -> Option<String> {
     if let Some(q) = req.uri().query() {
         for pair in q.split('&') {
             if let Some((k, v)) = pair.split_once('=') {
@@ -243,46 +290,197 @@ fn extract_admin_token(req: &Request) -> Option<String> {
     None
 }
 
+fn strip_token_from_uri(uri: &axum::http::Uri) -> String {
+    let path = uri.path();
+    let kept: Vec<&str> = uri
+        .query()
+        .unwrap_or("")
+        .split('&')
+        .filter(|p| !p.is_empty() && !p.starts_with("token="))
+        .collect();
+    if kept.is_empty() {
+        path.to_string()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    }
+}
+
+fn operator_gate_html() -> &'static str {
+    r#"<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DAU Voice — Khu vực Điều hành Kỹ thuật</title>
+<style>body{font-family:system-ui,Segoe UI,sans-serif;background:#0b0e17;color:#f3f5fa;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}
+.card{background:#131724;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:28px;max-width:420px;width:100%;box-shadow:0 20px 50px rgba(0,0,0,.4)}
+h2{margin:0 0 8px;font-size:1.2rem}p{color:#a5afc2;font-size:.92rem;line-height:1.5;margin:0 0 18px}
+input{width:100%;padding:11px 13px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:#0b0e17;color:#fff;font-size:.95rem;box-sizing:border-box;margin-bottom:12px}
+button,.btn{display:block;width:100%;text-align:center;padding:11px 14px;border-radius:10px;border:0;font-weight:600;cursor:pointer;text-decoration:none;font-size:.95rem;box-sizing:border-box}
+button{background:#6366f1;color:#fff;margin-bottom:10px}a.btn{background:rgba(52,211,153,.14);color:#34d399;border:1px solid rgba(52,211,153,.3)}</style></head>
+<body><div class="card"><h2>🔒 Khu vực Điều hành Kỹ thuật</h2>
+<p>Trang điều khiển DAU Voice được khóa đối với truy cập từ xa trên Wi-Fi/Internet để bảo vệ phiên dịch hội trường. Nhập <b>Mã Quản trị (Admin Token)</b> hiển thị trên máy chủ:</p>
+<form method="GET"><input name="token" type="password" placeholder="Dán mã Admin Token..." required autofocus />
+<button type="submit">Mở khóa điều hành</button></form>
+<a class="btn" href="/audience">📱 Bạn là khán giả? Mở trang xem Phụ đề tại đây</a></div></body></html>"#
+}
+
+fn is_allowed_direct_local_host(host_header: &str, lan_ip: &str) -> bool {
+    let raw = host_header.trim();
+    let host = if raw.starts_with('[') {
+        raw.split(']')
+            .next()
+            .map(|h| format!("{h}]"))
+            .unwrap_or_default()
+    } else {
+        raw.split(':').next().unwrap_or("").to_string()
+    };
+    let low = host.to_ascii_lowercase();
+    matches!(low.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+        || (!lan_ip.is_empty() && low == lan_ip.to_ascii_lowercase())
+}
+
+fn attach_security_headers(mut resp: Response) -> Response {
+    let h = resp.headers_mut();
+    h.insert(
+        header::HeaderName::from_static("x-frame-options"),
+        header::HeaderValue::from_static("SAMEORIGIN"),
+    );
+    h.insert(
+        header::HeaderName::from_static("x-content-type-options"),
+        header::HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::HeaderName::from_static("referrer-policy"),
+        header::HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(
+        header::HeaderName::from_static("content-security-policy"),
+        header::HeaderValue::from_static(
+            "default-src 'self' 'unsafe-inline' blob: data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'self'",
+        ),
+    );
+    resp
+}
+
 async fn require_operator_auth(
     State(manager): State<Arc<RoomManager>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     req: Request,
     next: Next,
 ) -> Response {
-    // 1. If an explicit admin token is configured, enforce it for remote access
+    let direct_local = is_direct_loopback(peer, req.headers());
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let is_html_page = method == axum::http::Method::GET
+        && matches!(path.as_str(), "/" | "/rooms" | "/overlay");
+
+    let mut has_explicit_header_auth = false;
+    let mut has_valid_admin_auth = false;
+
     if let Some(expected) = manager.core.admin_token.as_deref() {
-        if let Some(provided) = extract_admin_token(&req) {
-            if constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
-                return next.run(req).await;
+        if let Some(tok) = extract_explicit_header_token(&req) {
+            if constant_time_eq(tok.as_bytes(), expected.as_bytes()) {
+                has_explicit_header_auth = true;
+                has_valid_admin_auth = true;
+            } else {
+                return attach_security_headers(
+                    (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({
+                            "ok": false,
+                            "error": "Admin token không hợp lệ"
+                        })),
+                    )
+                        .into_response(),
+                );
             }
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "ok": false,
-                    "error": "Admin token không hợp lệ"
-                })),
-            )
-                .into_response();
+        } else if let Some(tok) = extract_query_token(&req) {
+            if constant_time_eq(tok.as_bytes(), expected.as_bytes()) {
+                if is_html_page {
+                    // Exchange ?token= into an HttpOnly cookie and strip token from URL bar/history!
+                    let clean_loc = strip_token_from_uri(req.uri());
+                    let cookie = format!(
+                        "dau_admin_token={expected}; Path=/; HttpOnly; SameSite=Lax"
+                    );
+                    let resp = (
+                        StatusCode::FOUND,
+                        [
+                            (header::LOCATION, clean_loc),
+                            (header::SET_COOKIE, cookie),
+                        ],
+                    )
+                        .into_response();
+                    return attach_security_headers(resp);
+                }
+                has_valid_admin_auth = true;
+            } else {
+                return attach_security_headers(
+                    (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({
+                            "ok": false,
+                            "error": "Admin token không hợp lệ"
+                        })),
+                    )
+                        .into_response(),
+                );
+            }
+        } else if let Some(tok) = extract_cookie_token(req.headers()) {
+            if constant_time_eq(tok.as_bytes(), expected.as_bytes()) {
+                has_valid_admin_auth = true;
+            }
         }
-        if !peer.ip().is_loopback() {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "ok": false,
-                    "error": "Yêu cầu Admin token để điều hành từ xa"
-                })),
-            )
-                .into_response();
+
+        // Enforce Admin Token for ALL remote (LAN Wi-Fi & Cloudflare Tunnel) requests
+        if !has_valid_admin_auth && !direct_local {
+            if is_html_page {
+                return attach_security_headers(
+                    (StatusCode::FORBIDDEN, Html(operator_gate_html())).into_response(),
+                );
+            }
+            return attach_security_headers(
+                (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "admin_auth_required": true,
+                        "error": "Yêu cầu mã Quản trị (Admin Token) để điều hành từ xa."
+                    })),
+                )
+                    .into_response(),
+            );
+        }
+
+        // Anti-DNS-Rebinding Guard: an unauthenticated direct-loopback request MUST carry a local Host header
+        // (`localhost`, `127.0.0.1`, `[::1]`, or server LAN IP) — rejects attacker domains pointing to 127.0.0.1!
+        if direct_local && !has_valid_admin_auth {
+            let host_ok = req
+                .headers()
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(|h| is_allowed_direct_local_host(h, &manager.core.lan_ip))
+                .unwrap_or(false);
+            if !host_ok {
+                return attach_security_headers(
+                    (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({
+                            "ok": false,
+                            "error": "Host header không hợp lệ (chặn DNS rebinding)"
+                        })),
+                    )
+                        .into_response(),
+                );
+            }
         }
     }
 
-    // 2. Enforce strict Same-Origin check (allows localhost, LAN & Cloudflare Tunnel same-origin
-    //    while blocking third-party CSRF & cross-site WebSocket hijacking!)
-    if let Some(origin) = req
+    // Enforce strict Same-Origin check:
+    // - If Origin header is present, it MUST match Host/X-Forwarded-Host (or loopback on direct_local).
+    // - For state-changing non-GET requests without explicit header token, Origin MUST be present
+    //   (blocks missing-Origin curl/script calls and CSRF against cookie sessions!).
+    let origin_opt = req
         .headers()
         .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-    {
+        .and_then(|v| v.to_str().ok());
+    if let Some(origin) = origin_opt {
         let host_ok = req
             .headers()
             .get(header::HOST)
@@ -295,18 +493,36 @@ async fn require_operator_auth(
             .and_then(|v| v.to_str().ok())
             .map(|h| is_same_origin_host(origin, h))
             .unwrap_or(false);
-        if !is_loopback_origin(origin) && !host_ok && !fwd_host_ok {
-            return (
+        if !(direct_local && is_loopback_origin(origin)) && !host_ok && !fwd_host_ok {
+            return attach_security_headers(
+                (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "ok": false,
+                        "error": "Cross-site Origin bị từ chối"
+                    })),
+                )
+                    .into_response(),
+            );
+        }
+    } else if method != axum::http::Method::GET
+        && method != axum::http::Method::HEAD
+        && !has_explicit_header_auth
+    {
+        return attach_security_headers(
+            (
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
                     "ok": false,
-                    "error": "Cross-site Origin bị từ chối"
+                    "error": "Thiếu Origin hợp lệ hoặc header X-Admin-Token"
                 })),
             )
-                .into_response();
-        }
+                .into_response(),
+        );
     }
-    next.run(req).await
+
+    let resp = next.run(req).await;
+    attach_security_headers(resp)
 }
 
 pub fn build_router(manager: Arc<RoomManager>) -> Router {
@@ -324,6 +540,7 @@ pub fn build_router(manager: Arc<RoomManager>) -> Router {
         .route("/api/rooms", get(api_list_rooms).post(api_create_room))
         .route("/api/rooms/delete", post(api_delete_room))
         .route("/api/rooms/verify_pin", post(api_verify_room_pin))
+        .route("/api/rooms/pin", post(api_set_room_pin))
         .route("/api/health", get(api_health))
         .route("/api/devices", get(api_devices))
         .route("/api/qr.svg", get(api_qr_svg))
@@ -372,6 +589,12 @@ struct VerifyPinPayload {
     pin: String,
 }
 
+#[derive(Deserialize)]
+struct SetPinPayload {
+    room_id: String,
+    pin: Option<String>,
+}
+
 async fn api_list_rooms(State(manager): State<Arc<RoomManager>>) -> impl IntoResponse {
     let rooms = manager.list_rooms().await;
     let total_audience: usize = rooms.iter().map(|r| r.audience_total).sum();
@@ -385,6 +608,7 @@ async fn api_list_rooms(State(manager): State<Arc<RoomManager>>) -> impl IntoRes
         "rss_mb": current_rss_mb(),
         "metal_mt_model": manager.core.metal_mt.as_ref().map(|m| m.flavor().label()).unwrap_or("Không có"),
         "has_google_key": manager.core.cloud_mt.has_google_key(),
+        "admin_token": manager.core.admin_token.as_deref().unwrap_or(""),
     }))
 }
 
@@ -449,6 +673,31 @@ async fn api_delete_room(
     }
 }
 
+async fn api_set_room_pin(
+    State(manager): State<Arc<RoomManager>>,
+    Json(payload): Json<SetPinPayload>,
+) -> Response {
+    let Some(room) = manager.get_room(Some(&payload.room_id)).await else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "ok": false, "error": "Phòng không tồn tại." })),
+        )
+            .into_response();
+    };
+    match room.set_pin(payload.pin).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "has_pin": room.has_pin().await })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
 async fn api_verify_room_pin(
     State(manager): State<Arc<RoomManager>>,
     Json(payload): Json<VerifyPinPayload>,
@@ -460,19 +709,28 @@ async fn api_verify_room_pin(
         )
             .into_response();
     };
-    if room.verify_pin(Some(&payload.pin)).await {
-        (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
-    } else {
-        (
+    match room.check_pin_with_rate_limit(Some(&payload.pin)).await {
+        Ok(true) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Ok(false) => (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "ok": false, "error": "Mã PIN chủ tọa không đúng." })),
         )
-            .into_response()
+            .into_response(),
+        Err(retry_after) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({
+                "ok": false,
+                "retry_after_secs": retry_after,
+                "error": format!("Nhập sai mã PIN quá nhiều lần. Vui lòng thử lại sau {retry_after} giây.")
+            })),
+        )
+            .into_response(),
     }
 }
 
 async fn api_health(
     State(manager): State<Arc<RoomManager>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: axum::http::HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
@@ -483,12 +741,25 @@ async fn api_health(
     let settings = state.settings.read().await.clone();
     let counts = state.audience_language_counts().await;
     let total_audience: usize = counts.values().sum();
-    let history: Vec<_> = state.history.read().await.iter().cloned().collect();
-    let brain = state.brain.lock().await.clone();
+    let has_pin = state.has_pin().await;
+    let is_privileged = is_direct_loopback(peer, &headers)
+        || has_valid_admin_token_headers(&manager, &headers, &params);
+    let pin_ok = !has_pin
+        || is_privileged
+        || state
+            .verify_pin(extract_room_pin(&headers, &params).as_deref())
+            .await;
+    let (history, brain) = if pin_ok {
+        (
+            state.history.read().await.iter().cloned().collect(),
+            state.brain.lock().await.clone(),
+        )
+    } else {
+        (Vec::new(), crate::refiner::SessionBrain::default())
+    };
     let has_gemini = !state.gemini_key_runtime.read().await.trim().is_empty();
     let public_audience_url = resolve_public_audience_url(&headers, &state);
     let room_name = state.room_name.read().await.clone();
-    let has_pin = state.has_pin().await;
     let all_rooms = manager.list_rooms().await;
     let active_rooms_total = all_rooms.iter().filter(|r| r.running).count();
     let rooms_total = all_rooms.len();
@@ -498,6 +769,7 @@ async fn api_health(
         "room_id": state.room_id,
         "room_name": room_name,
         "has_pin": has_pin,
+        "pin_locked": !pin_ok,
         "is_default_room": state.room_id == "default",
         "rooms_total": rooms_total,
         "active_rooms_total": active_rooms_total,
@@ -1394,12 +1666,16 @@ fn csv_escape_safe(s: &str) -> String {
 /// Inspired by `ZhaoXingPeng/BabelFLUX` and `SakiRinn/LiveCaptions-Translator`.
 async fn api_export(
     State(manager): State<Arc<RoomManager>>,
+    headers: axum::http::HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     let state = match resolve_room_or_404(&manager, &params).await {
         Ok(r) => r,
         Err(resp) => return resp,
     };
+    if let Err(resp) = check_room_pin_or_403(&manager, &state, &headers, &params).await {
+        return resp;
+    }
     let fmt = params
         .get("format")
         .map(|s| s.to_lowercase())
@@ -1600,5 +1876,45 @@ mod tests {
         assert_eq!(format_srt_tc(0), "00:00:00,000");
         assert_eq!(format_srt_tc(65_432), "00:01:05,432");
         assert_eq!(format_srt_tc(3_661_009), "01:01:01,009");
+    }
+
+    #[test]
+    fn test_direct_loopback_blocks_cloudflare_and_proxy_headers() {
+        let local_peer: SocketAddr = "127.0.0.1:54321".parse().unwrap();
+        let lan_peer: SocketAddr = "192.168.1.42:54321".parse().unwrap();
+
+        let empty = axum::http::HeaderMap::new();
+        assert!(is_direct_loopback(local_peer, &empty));
+        assert!(!is_direct_loopback(lan_peer, &empty));
+
+        let mut cf = axum::http::HeaderMap::new();
+        cf.insert("cf-connecting-ip", "203.0.113.5".parse().unwrap());
+        assert!(!is_direct_loopback(local_peer, &cf));
+
+        let mut xff = axum::http::HeaderMap::new();
+        xff.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        assert!(!is_direct_loopback(local_peer, &xff));
+    }
+
+    #[test]
+    fn test_cookie_and_token_uri_stripping() {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(header::COOKIE, "foo=bar; dau_admin_token=secret123; theme=dark".parse().unwrap());
+        assert_eq!(extract_cookie_token(&h).as_deref(), Some("secret123"));
+
+        let u1: axum::http::Uri = "/?room=hoi-truong-b&token=secret123".parse().unwrap();
+        assert_eq!(strip_token_from_uri(&u1), "/?room=hoi-truong-b");
+        let u2: axum::http::Uri = "/?token=secret123".parse().unwrap();
+        assert_eq!(strip_token_from_uri(&u2), "/");
+    }
+
+    #[test]
+    fn test_dns_rebinding_host_allowlist() {
+        assert!(is_allowed_direct_local_host("127.0.0.1:18888", "192.168.1.15"));
+        assert!(is_allowed_direct_local_host("localhost:18888", "192.168.1.15"));
+        assert!(is_allowed_direct_local_host("[::1]:18888", "192.168.1.15"));
+        assert!(is_allowed_direct_local_host("192.168.1.15:18888", "192.168.1.15"));
+        assert!(!is_allowed_direct_local_host("attacker.evil.com:18888", "192.168.1.15"));
+        assert!(!is_allowed_direct_local_host("127.0.0.1.evil.com:18888", "192.168.1.15"));
     }
 }

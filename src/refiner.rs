@@ -1109,10 +1109,19 @@ fn normalize_vi_spoken_years(text: &str) -> String {
                         let mut ones = 0u32;
                         let mut end = k + 2;
                         if end < raw.len() {
-                            if let Some(d) = parse_vi_digit(&low[end]) {
-                                if (1..=9).contains(&d) {
-                                    ones = d;
-                                    end += 1;
+                            // Guard: do NOT consume "năm" as digit 5 when used as temporal noun "năm qua / năm tới / năm nay"
+                            let is_year_noun_nam = low[end] == "năm"
+                                && end + 1 < raw.len()
+                                && matches!(
+                                    low[end + 1].as_str(),
+                                    "qua" | "tới" | "nay" | "ngoái" | "sau" | "trước" | "liền" | "trời"
+                                );
+                            if !is_year_noun_nam {
+                                if let Some(d) = parse_vi_digit(&low[end]) {
+                                    if (1..=9).contains(&d) {
+                                        ones = d;
+                                        end += 1;
+                                    }
                                 }
                             }
                         }
@@ -1169,10 +1178,19 @@ fn normalize_vi_spoken_years(text: &str) -> String {
                         let mut ones = 0u32;
                         let mut end = k + 2;
                         if end < raw.len() {
-                            if let Some(d) = parse_vi_digit(&low[end]) {
-                                if (1..=9).contains(&d) {
-                                    ones = d;
-                                    end += 1;
+                            // Guard: do NOT consume "năm" as digit 5 when used as temporal noun "năm qua / năm tới / năm nay"
+                            let is_year_noun_nam = low[end] == "năm"
+                                && end + 1 < raw.len()
+                                && matches!(
+                                    low[end + 1].as_str(),
+                                    "qua" | "tới" | "nay" | "ngoái" | "sau" | "trước" | "liền" | "trời"
+                                );
+                            if !is_year_noun_nam {
+                                if let Some(d) = parse_vi_digit(&low[end]) {
+                                    if (1..=9).contains(&d) {
+                                        ones = d;
+                                        end += 1;
+                                    }
                                 }
                             }
                         }
@@ -2814,6 +2832,11 @@ mod tests {
         assert_eq!(
             clean_spoken_for_mt("từ năm một nghìn chín trăm chín mươi lăm đến năm hai nghìn không trăm mười tám.", "vie_Latn"),
             "từ năm 1995 đến năm 2018."
+        );
+        // Temporal noun "năm qua" MUST NOT be merged into "2025 qua"
+        assert_eq!(
+            clean_spoken_for_mt("trong giai đoạn hai nghìn hai mươi năm qua chúng ta phát triển mạnh", "vie_Latn"),
+            "trong giai đoạn 2020 năm qua chúng ta phát triển mạnh"
         );
     }
 }

@@ -288,6 +288,18 @@ function roomQuery(id) {
   return id === 'default' ? '' : '?room=' + encodeURIComponent(id);
 }
 
+let currentAdminToken = '';
+function copyRemoteControlLink(id) {
+  const qs = [];
+  if (id && id !== 'default') qs.push('room=' + encodeURIComponent(id));
+  if (currentAdminToken) qs.push('token=' + encodeURIComponent(currentAdminToken));
+  const url = `${location.origin}/${qs.length ? '?' + qs.join('&') : ''}`;
+  navigator.clipboard.writeText(url).then(
+    () => toast('Đã copy link Điều khiển từ xa (có khóa quản trị)'),
+    () => prompt('Copy link Điều khiển từ xa:', url)
+  );
+}
+
 function copyAudienceLink(id) {
   const url = `${location.origin}/audience${roomQuery(id)}`;
   navigator.clipboard.writeText(url).then(
@@ -329,6 +341,7 @@ async function loadRooms() {
     if (!data.ok) return;
 
     const rooms = data.rooms || [];
+    currentAdminToken = data.admin_token || '';
     const activeCount = rooms.filter(r => r.running).length;
     document.getElementById('statRooms').textContent = `${rooms.length}/${data.max_rooms} phòng · ${activeCount} đang chạy`;
     document.getElementById('statAudience').textContent = `${data.total_audience || 0} khán giả`;
@@ -365,8 +378,9 @@ async function loadRooms() {
           <div class="rc-actions">
             <a class="btn btn-primary btn-sm" href="/${q}">Điều khiển</a>
             <a class="btn btn-sm" href="/overlay${q}" target="_blank">Màn chiếu</a>
-            <button class="btn btn-sm" onclick="copyAudienceLink('${esc(r.id)}')">Copy link QR</button>
-            ${r.is_default ? '' : `<button class="btn btn-danger btn-sm" style="margin-left:auto" onclick="deleteRoom('${esc(r.id)}','${esc(r.name)}',${r.has_pin})">Đóng</button>`}
+            <button class="btn btn-sm" type="button" data-action="copy-qr" data-room-id="${esc(r.id)}">Copy link QR</button>
+            ${currentAdminToken ? `<button class="btn btn-sm" type="button" data-action="copy-remote" data-room-id="${esc(r.id)}" title="Link có kèm khóa quản trị cho máy kỹ thuật từ xa">🔒 Link từ xa</button>` : ''}
+            ${r.is_default ? '' : `<button class="btn btn-danger btn-sm" type="button" style="margin-left:auto" data-action="delete" data-room-id="${esc(r.id)}" data-room-name="${esc(r.name)}" data-has-pin="${r.has_pin ? '1' : '0'}">Đóng</button>`}
           </div>
         </div>
       `;
@@ -375,6 +389,21 @@ async function loadRooms() {
     document.getElementById('statEngine').textContent = 'Mất kết nối máy chủ';
   }
 }
+
+// Delegated event listener prevents inline JS string interpolation XSS on room names
+document.getElementById('roomList').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('button[data-action]');
+  if (!btn) return;
+  const action = btn.dataset.action;
+  const id = btn.dataset.roomId || '';
+  if (action === 'copy-qr') {
+    copyAudienceLink(id);
+  } else if (action === 'copy-remote') {
+    copyRemoteControlLink(id);
+  } else if (action === 'delete') {
+    deleteRoom(id, btn.dataset.roomName || id, btn.dataset.hasPin === '1');
+  }
+});
 
 document.getElementById('createForm').onsubmit = async (ev) => {
   ev.preventDefault();

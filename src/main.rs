@@ -18,6 +18,41 @@ use crate::server::build_router;
 use std::net::SocketAddr;
 use std::time::Instant;
 
+fn generate_os_admin_token() -> String {
+    let mut bytes = [0u8; 16];
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        extern "system" {
+            fn BCryptGenRandom(
+                h_algorithm: *mut std::ffi::c_void,
+                pb_buffer: *mut u8,
+                cb_buffer: u32,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        if status != 0 {
+            panic!("Windows BCryptGenRandom failed with status {status}");
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut f = std::fs::File::open("/dev/urandom").expect("open /dev/urandom");
+        f.read_exact(&mut bytes).expect("read /dev/urandom");
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let t_boot = Instant::now();
@@ -65,6 +100,12 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
+    // Always enforce an Admin Token for remote (LAN / Cloudflare Tunnel) operator access.
+    // Direct local loopback on the host PC remains frictionless while audience Wi-Fi guests are blocked.
+    let token_was_explicit = admin_token.is_some();
+    let admin_token_val = admin_token.unwrap_or_else(generate_os_admin_token);
+    let admin_token = Some(admin_token_val.clone());
+
     let addr: SocketAddr = format!("{host}:{port}").parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let cold_start_ms = (t_boot.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
@@ -72,19 +113,20 @@ async fn main() -> anyhow::Result<()> {
     manager.spawn_idle_reaper();
     let default_room = manager.default_room().await;
 
-    let auth_mode = if manager.core.admin_token.is_some() {
-        "Loopback (127.0.0.1) + Admin Token (X-Admin-Token / Bearer)"
-    } else {
-        "Same-Origin Guard + Per-Room Host PIN (Multi-Room Ready)"
-    };
+    let auth_mode = "Direct Loopback + Admin Token (Remote LAN / Cloudflare Locked)";
     println!("============================================================");
-    println!("  DAU Voice v1.1 — Multi-Room Offline Conference Live AI");
+    println!("  DAU Voice v1.1.5 — Multi-Room Offline Conference Live AI");
     println!("  Da Nang University of Architecture (100% Pure Rust)");
     println!("============================================================");
     println!("  Cold start   : {:.1} ms", cold_start_ms);
     println!("  Binary size  : {:.2} MB (single static native exe)", current_binary_size_mb());
     println!("  Idle RAM     : {:.1} MB RSS", current_rss_mb());
     println!("  Admin Guard  : {auth_mode}");
+    if !token_was_explicit {
+        println!("  Admin Token  : {admin_token_val}");
+    } else {
+        println!("  Admin Token  : (configured via host/env — copy remote link in /rooms)");
+    }
     println!("  Rooms Lobby  : http://127.0.0.1:{port}/rooms");
     println!("  Studio UI    : http://127.0.0.1:{port}");
     println!("  LED Overlay  : http://127.0.0.1:{port}/overlay");
