@@ -11,7 +11,7 @@
 [![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20(.exe)-24C8DB?logo=tauri)](https://tauri.app/)
 [![Vulkan GPU](https://img.shields.io/badge/Inference-Vulkan%20%7C%20Metal%20%7C%20CPU-7C3AED)](#tối-ưu-phần-cứng--hiệu-năng)
 [![Multi-Room](https://img.shields.io/badge/Architecture-Multi--Room%20(24%20phòng)-10B981)](#kiến-trúc-đa-phòng-multi-room)
-[![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.3%20(14.7%20MB)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
+[![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.4%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
 
 [Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng nổi bật](#-tính-năng-nổi-bật) · [Giao diện thực tế](#-giao-diện-thực-tế) · [Bộ Model AI](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-2026) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
 
@@ -49,8 +49,8 @@ Hệ thống hỗ trợ tối ưu **6 ngôn ngữ đối tác trọng điểm** 
   - Thu trực tiếp âm thanh loa hệ thống (**WASAPI Loopback** trên Windows / **CoreAudio** trên macOS) hoặc Micro bàn hội trường.
   - Thu từ xa qua trình duyệt Chrome (**Âm thanh Tab / YouTube** hoặc **Micro laptop**) bằng `AudioWorkletNode` chạy luồng audio riêng, không bị bóp khi chuyển tab.
 - **📦 Đóng gói gọn nhẹ, 0 DLL rời (2 phiên bản GPU & CPU-Universal):**
-  - **Bản GPU Vulkan** [DAU-Voice-1.1.3-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`14,66 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
-  - **Bản CPU-Universal** [DAU-Voice-1.1.3-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`10,05 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
+  - **Bản GPU Vulkan** [DAU-Voice-1.1.4-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~14,7 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
+  - **Bản CPU-Universal** [DAU-Voice-1.1.4-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~10,1 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
 
 ---
 
@@ -124,13 +124,14 @@ flowchart LR
 
 ## 🧠 Bộ Model AI Offline 6 Ngôn ngữ Chính (2026)
 
-Toàn bộ bộ model Offline tinh gọn cho 6 ngôn ngữ chính chỉ chiếm **~2,43 GB** ổ đĩa (đặt tại `%USERPROFILE%\.cache\voicerecore\models\` trên Windows hoặc `~/.cache/voicerecore/models/` trên macOS/Linux):
+Toàn bộ bộ model Offline tinh gọn cho 6 ngôn ngữ chính chỉ chiếm **~2,50 GB** ổ đĩa (đặt tại `%USERPROFILE%\.cache\voicerecore\models\` trên Windows hoặc `~/.cache/voicerecore/models/` trên macOS/Linux):
 
 | Vai trò | Model khuyến nghị (Bản mới nhất 2026) | Dung lượng | Nguồn tải |
 |---|---|---:|---|
 | **Dịch thuật 102 ngôn ngữ** *(Chính)* | `Hy-MT3-1.8B-Q8_0.gguf` *(hoặc `Q4_K_M` ~1,1 GB cho máy RAM 8 GB)* | 1.820 MB | [Tencent Hy-MT3-1.8B-GGUF (HuggingFace)](https://huggingface.co/tencent) |
 | **Nghe Tiếng Việt (Pass-1 Live)** | `zipformer-30m-streaming-vi` | 48,7 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Chuẩn hóa Tiếng Việt (Pass-2 + Hotwords)** | `sherpa-onnx-zipformer-vi-int8-2025-04-20` *(68M, 70.000 giờ)* | 74,0 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
+| **Chuẩn hóa Tiếng Việt (Pass-2 Ưu tiên + Hotwords)** | `bkai-gipformer-vi-int8` *(67M, 11.100h + RL WER, giỏi 3 miền & Việt-Anh · `CC BY-NC 4.0`)* | 75,4 MB | [BKAI Research (bkai-gipformer-rs)](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs) |
+| **Chuẩn hóa Tiếng Việt (Pass-2 Dự phòng thương mại)** | `sherpa-onnx-zipformer-vi-int8-2025-04-20` *(68M, 70.000 giờ · `Apache-2.0`)* | 73,5 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
 | **Nghe Tiếng Anh** | `sherpa-onnx-moonshine-base-en-quantized-2026-02-27` | 134,9 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
 | **Nghe Tiếng Nhật** | `sherpa-onnx-moonshine-base-ja-quantized-2026-02-27` | 135,5 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
 | **Nghe Tiếng Trung** | `sherpa-onnx-moonshine-base-zh-quantized-2026-02-27` | 135,0 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
@@ -152,7 +153,8 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 | RAM ở trạng thái chờ (Idle RSS) | **10,9 – 12,1 MB** |
 | Kích thước lõi & bộ cài bản **GPU Vulkan** | Lõi **74,9 MB** → bộ cài NSIS **14,66 MB** (0 DLL rời) |
 | Kích thước lõi & bộ cài bản **CPU-Universal** | Lõi **31,87 MB** → bộ cài NSIS **10,05 MB** (**0 `vulkan-1.dll`**, 100% DLL gốc Windows) |
-| Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q8_0`) | **0,6 – 1,4 giây / câu** |
+| Nhận giọng nói Tiếng Việt 2-Pass (**BKAI GipFormer 70M**) | Giải mã `279,6s` tọa đàm thực tế trong **`6,55s`** (`RTF = 0,0234x`, nhanh **42,7×** thời gian thực), bắt chuẩn thuật ngữ Việt–Anh (*City Design, Communication, Interdisciplinary, Direction, AI, Room tín dụng*) |
+| Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q8_0`) | **0,69–0,91s chữ đầu · 1,26–2,00s trọn câu** (`15,5–24,4 tok/s`, VRAM `3,1 GB / 4 GB`) |
 | Độ trễ dịch trên bản **CPU-Universal** (không card rời) | **Hybrid Google Cloud: 0,17 – 0,27 giây/câu** (`0 MB` model dịch) · **100% Offline CPU (`Q8_0`): 4,2 – 4,6 giây/câu** (~2,0 GB RAM; dùng `Q4_K_M` ~1,1 GB nhanh hơn ~1,8–2 lần) |
 | Tải đồng thời **100 điện thoại WebSocket** (EN/JA/ZH/VI) | Kết nối trong **96 ms**, phát phụ đề đủ 100 máy trong **552 ms**, đúng **3 lượt dịch** (không nhân 100 lần) |
 | Kiểm thử **2 phòng song song** (Offline VI→EN+FR & Cloud VI→JA+KO) | **0% lẫn phụ đề**, mã PIN chủ tọa chặn `HTTP 403` chính xác |
@@ -167,11 +169,11 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 
 | Phiên bản | File cài đặt | Dung lượng | Dùng cho máy nào? |
 |---|---|---|---|
-| **GPU Vulkan** | **`DAU-Voice-1.1.3-x64-setup.exe`** | 14,66 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `0,6–1,4s/câu`). |
-| **CPU-Universal** | **`DAU-Voice-1.1.3-x64-CPU-setup.exe`** | 10,05 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; kết hợp **Hybrid Google Cloud** đạt `0,17–0,27s/câu`, hoặc chạy Offline CPU hoàn toàn). |
+| **GPU Vulkan** | **`DAU-Voice-1.1.4-x64-setup.exe`** | ~14,7 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `1,2–2,0s/câu`). |
+| **CPU-Universal** | **`DAU-Voice-1.1.4-x64-CPU-setup.exe`** | ~10,1 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; kết hợp **Hybrid Google Cloud** đạt `0,17–0,27s/câu`, hoặc chạy Offline CPU hoàn toàn). |
 
 2. Chạy bộ cài → `Next` → `Install` (không cần quyền Admin, mất ~5 giây).
-3. **Để chạy 100% Offline:** Chép thư mục `models\` (2,43 GB gồm 6 ngôn ngữ ở bảng trên; với máy không card rời ưu tiên bản `Hy-MT3-1.8B-Q4_K_M.gguf` ~1,1 GB) vào:
+3. **Để chạy 100% Offline:** Chép thư mục `models\` (~2,50 GB gồm 6 ngôn ngữ ở bảng trên; với máy không card rời ưu tiên bản `Hy-MT3-1.8B-Q4_K_M.gguf` ~1,1 GB) vào:
    ```
    %USERPROFILE%\.cache\voicerecore\models\
    ```
@@ -215,7 +217,7 @@ cd desktop-tauri
 npm install
 npx tauri build --bundles nsis
 ```
-File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_1.1.3_x64-setup.exe`.
+File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_1.1.4_x64-setup.exe`.
 
 ### Chia sẻ ra Internet cho các phòng khác (Cloudflare Tunnel)
 Để laptop ở các hội trường khác hoặc điện thoại 4G truy cập được Server trung tâm mà không cần mở port modem:

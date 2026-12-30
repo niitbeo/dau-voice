@@ -212,37 +212,66 @@ impl RustAsrEngine {
             .unwrap_or(4);
 
         match asr_choice {
-            "zipformer-vi" => {
+            "zipformer-vi" | "zipformer-vi-70k-2pass" => {
                 let dir_30m = models
                     .zipformer_vi
                     .as_ref()
                     .ok_or_else(|| anyhow!("Không tìm thấy model zipformer-30m-streaming-vi"))?;
-                if let Some(dir_70k) = models.zipformer_vi_70k.as_ref() {
+                // Default "zipformer-vi" prefers BKAI-GipFormer 70M (strongest Vietnamese-English code-switch
+                // & 3-region dialect WER, CC BY-NC 4.0) with automatic fallback to Zipformer-70k (Apache-2.0).
+                // Explicit "zipformer-vi-70k-2pass" forces Zipformer-70k Pass-2.
+                let pass2_choice: Option<(&PathBuf, &str, &str)> = if asr_choice == "zipformer-vi" {
+                    models
+                        .bkai_gipformer_vi
+                        .as_ref()
+                        .map(|d| {
+                            (
+                                d,
+                                "Zipformer-VI 2-Pass (30M Live + BKAI GipFormer-70M)",
+                                "Zipformer-VI 2-Pass (30M Live + BKAI GipFormer-70M + Hotwords)",
+                            )
+                        })
+                        .or_else(|| {
+                            models.zipformer_vi_70k.as_ref().map(|d| {
+                                (
+                                    d,
+                                    "Zipformer-VI 2-Pass (30M Live + 68M 70,000h)",
+                                    "Zipformer-VI 2-Pass (30M Live + 68M 70,000h + Hotwords)",
+                                )
+                            })
+                        })
+                } else {
+                    models.zipformer_vi_70k.as_ref().map(|d| {
+                        (
+                            d,
+                            "Zipformer-VI 2-Pass (30M Live + 68M 70,000h)",
+                            "Zipformer-VI 2-Pass (30M Live + 68M 70,000h + Hotwords)",
+                        )
+                    })
+                };
+
+                if let Some((dir_pass2, live_label, full_label)) = pass2_choice {
                     if let Ok((offline_70k, hotword_encoder)) =
-                        Self::load_offline_transducer_recognizer(dir_70k, threads)
+                        Self::load_offline_transducer_recognizer(dir_pass2, threads)
                     {
                         if let Self::OnlineStreaming {
                             recognizer: online,
                             stream,
                             last_partial,
                             ..
-                        } = Self::load_online_transducer(
-                            "Zipformer-VI 2-Pass (30M Live + 68M 70,000h)",
-                            "vie_Latn",
-                            dir_30m,
-                            threads,
-                        )? {
+                        } = Self::load_online_transducer(live_label, "vie_Latn", dir_30m, threads)?
+                        {
                             let default_phrases: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
                                 .iter()
                                 .map(|s| s.to_string())
                                 .collect();
                             let hotwords_encoded = hotword_encoder.encode_phrases(&default_phrases);
                             tracing::info!(
-                                "Zipformer-VI 70k BPE Hotwords active ({} phrases)",
+                                "{full_label} BPE Hotwords active ({} phrases)",
                                 hotwords_encoded.lines().count()
                             );
                             return Ok(Self::HybridViTwoPass {
-                                name: "Zipformer-VI 2-Pass (30M Live + 68M 70,000h + Hotwords)".to_string(),
+                                name: full_label.to_string(),
                                 lang: "vie_Latn".to_string(),
                                 online,
                                 stream,
@@ -264,6 +293,33 @@ impl RustAsrEngine {
                     .as_ref()
                     .ok_or_else(|| anyhow!("Không tìm thấy model zipformer-30m-streaming-vi"))?;
                 Self::load_online_transducer("Zipformer-30M-VI (Rust Streaming)", "vie_Latn", dir, threads)
+            }
+            "bkai-gipformer-vi" => {
+                let dir_bkai = models
+                    .bkai_gipformer_vi
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("Không tìm thấy model bkai-gipformer-vi-int8"))?;
+                let vad_path = models
+                    .silero_vad
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("Không tìm thấy silero_vad_v5.onnx"))?;
+                let (recognizer, hotword_encoder) =
+                    Self::load_offline_transducer_recognizer(dir_bkai, threads)?;
+                let default_phrases: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect();
+                let hotwords_encoded = hotword_encoder.encode_phrases(&default_phrases);
+                let vad = Self::load_silero_vad(vad_path)?;
+                Ok(Self::OfflineVad {
+                    name: "BKAI GipFormer-70M-VI + Hotwords + Silero VAD (Rust)".to_string(),
+                    lang: "vie_Latn".to_string(),
+                    recognizer,
+                    hotword_encoder: Some(hotword_encoder),
+                    hotwords_encoded,
+                    vad,
+                    pending: Vec::with_capacity(1024),
+                })
             }
             "zipformer-vi-70k" => {
                 let dir_70k = models
@@ -1298,6 +1354,44 @@ mod tests {
                         .expect("decode wav with hotwords");
                 assert!(!transcript.trim().is_empty());
                 assert!(rtf < 0.8, "Expected fast offline RTF < 0.8, got {rtf:.3} ({decode_ms:.1}ms)");
+            }
+        }
+
+        // If BKAI-GipFormer 70M int8 is installed locally, verify native sherpa-onnx load + hotwords + 2-Pass priority!
+        if let Some(dir_bkai) = models.bkai_gipformer_vi.as_ref() {
+            let real_enc = BpeHotwordEncoder::from_tokens_file(&dir_bkai.join("tokens.txt"))
+                .expect("read bkai tokens.txt");
+            let defaults: Vec<String> = DEFAULT_VI_CONFERENCE_HOTWORDS
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            let encoded = real_enc.encode_phrases(&defaults);
+            assert!(
+                encoded.lines().count() >= 15,
+                "Expected >= 15 valid BKAI BPE hotwords, got {}",
+                encoded.lines().count()
+            );
+            if let Some(dir_70k) = models.zipformer_vi_70k.as_ref() {
+                let wav = dir_70k.join("test_wavs").join("0.wav");
+                if wav.is_file() {
+                    let mut eng = RustAsrEngine::load("bkai-gipformer-vi", &models)
+                        .expect("load bkai-gipformer-vi with modified_beam_search + hotwords");
+                    let (_, decode_ms, rtf, transcript, _, _) =
+                        decode_one_wav(&mut eng, "bkai-gipformer-vi", &wav)
+                            .expect("decode wav with BKAI GipFormer");
+                    assert!(!transcript.trim().is_empty());
+                    assert!(rtf < 0.8, "Expected fast BKAI offline RTF < 0.8, got {rtf:.3} ({decode_ms:.1}ms)");
+                }
+            }
+            if models.zipformer_vi.is_some() {
+                let hybrid = RustAsrEngine::load("zipformer-vi", &models)
+                    .expect("load 2-Pass zipformer-vi preferring BKAI GipFormer");
+                match hybrid {
+                    RustAsrEngine::HybridViTwoPass { name, .. } => {
+                        assert!(name.contains("BKAI GipFormer"), "Expected BKAI Pass-2 active, got {name}");
+                    }
+                    _ => panic!("Expected HybridViTwoPass"),
+                }
             }
         }
     }

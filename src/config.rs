@@ -51,6 +51,7 @@ pub struct DiscoveredModels {
     pub cache_root: PathBuf,
     pub zipformer_vi: Option<PathBuf>,
     pub zipformer_vi_70k: Option<PathBuf>,
+    pub bkai_gipformer_vi: Option<PathBuf>,
     pub zipformer_multi: Option<PathBuf>,
     pub zipformer_fr: Option<PathBuf>,
     pub whisper_turbo: Option<PathBuf>,
@@ -151,11 +152,14 @@ impl DiscoveredModels {
             .or_else(|| dir_if("sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"));
         let zipformer_vi_70k = dir_if("sherpa-onnx-zipformer-vi-int8-2025-04-20")
             .or_else(|| dir_if("sherpa-onnx-zipformer-vi-2025-04-20"));
+        let bkai_gipformer_vi = dir_if("bkai-gipformer-vi-int8")
+            .or_else(|| dir_if("bkai-gipformer-rs"));
 
         Self {
             cache_root,
             zipformer_vi,
             zipformer_vi_70k,
+            bkai_gipformer_vi,
             zipformer_multi: dir_if("sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"),
             zipformer_fr: dir_if("sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06"),
             whisper_turbo,

@@ -1432,8 +1432,9 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
 
     <label for="sel-asr" style="margin-top:0;">Chế độ nhận dạng giọng nói</label>
     <select id="sel-asr">
-      <option value="zipformer-vi">Ngoại tuyến Tiếng Việt 2-Pass (70,000h — 0đ, Khuyên dùng)</option>
-      <option value="zipformer-vi-30m">Ngoại tuyến Tiếng Việt 30M (Siêu nhẹ — 0đ)</option>
+      <option value="zipformer-vi">Tiếng Việt 2-Pass: BKAI GipFormer 70M (Đa miền & Việt-Anh — 0đ, Khuyên dùng)</option>
+      <option value="zipformer-vi-70k-2pass">Tiếng Việt 2-Pass: Zipformer-70k (Apache-2.0 — 0đ)</option>
+      <option value="zipformer-vi-30m">Tiếng Việt 30M Streaming (Siêu nhẹ — 0đ)</option>
       <option value="whisper-turbo">Ngoại tuyến 99 ngôn ngữ (Whisper — 0đ)</option>
       <option value="zipformer-multi">Ngoại tuyến 8 ngôn ngữ (0đ)</option>
       <option value="moonshine-en">Ngoại tuyến Tiếng Anh (Moonshine Base — 0đ)</option>

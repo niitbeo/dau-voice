@@ -516,6 +516,7 @@ async fn api_health(
         "models": {
             "zipformer_vi": state.models.zipformer_vi.is_some(),
             "zipformer_vi_70k": state.models.zipformer_vi_70k.is_some(),
+            "bkai_gipformer_vi": state.models.bkai_gipformer_vi.is_some(),
             "zipformer_multi": state.models.zipformer_multi.is_some(),
             "zipformer_fr": state.models.zipformer_fr.is_some(),
             "whisper_turbo": state.models.whisper_turbo.is_some(),
@@ -960,7 +961,7 @@ async fn api_benchmark(State(manager): State<Arc<RoomManager>>) -> Response {
     let state = manager.default_room().await;
     // 1. ASR WAV A/B benchmark using a synthesized macOS Vietnamese WAV (falls back to bundled WAV on Windows/Linux)
     let models = state.models.clone();
-    let (asr_bench_30m, asr_bench_70k) = tokio::task::spawn_blocking(move || {
+    let (asr_bench_30m, asr_bench_70k, asr_bench_bkai) = tokio::task::spawn_blocking(move || {
         #[cfg(target_os = "macos")]
         {
             let wav_path = PathBuf::from("/tmp/auravoice_rs_bench.wav");
@@ -994,18 +995,29 @@ async fn api_benchmark(State(manager): State<Arc<RoomManager>>) -> Response {
                 } else {
                     None
                 };
+                let res_bkai = if models.bkai_gipformer_vi.is_some() {
+                    benchmark_wav_asr("bkai-gipformer-vi", &models, &wav_path).ok()
+                } else {
+                    None
+                };
                 let _ = std::fs::remove_file(&aiff);
                 let _ = std::fs::remove_file(&wav_path);
-                return (res_30m, res_70k);
+                return (res_30m, res_70k, res_bkai);
             }
         }
         // Fallback: use bundled test_wavs (cross-platform Windows / macOS / Linux)
         if let Some(dir_70k) = &models.zipformer_vi_70k {
             let vi_wav = dir_70k.join("test_wavs").join("0.wav");
             if vi_wav.is_file() && models.zipformer_vi.is_some() {
+                let res_bkai = if models.bkai_gipformer_vi.is_some() {
+                    benchmark_wav_asr("bkai-gipformer-vi", &models, &vi_wav).ok()
+                } else {
+                    None
+                };
                 return (
                     benchmark_wav_asr("zipformer-vi-30m", &models, &vi_wav).ok(),
                     benchmark_wav_asr("zipformer-vi-70k", &models, &vi_wav).ok(),
+                    res_bkai,
                 );
             }
         }
@@ -1015,13 +1027,14 @@ async fn api_benchmark(State(manager): State<Arc<RoomManager>>) -> Response {
                 return (
                     benchmark_wav_asr("whisper-turbo", &models, &test_wav).ok(),
                     None,
+                    None,
                 );
             }
         }
-        (None, None)
+        (None, None, None)
     })
     .await
-    .unwrap_or((None, None));
+    .unwrap_or((None, None, None));
 
     // 2. Offline Faithful Translation Benchmark across the 5 school conference target languages (EN, ZH, FR, JA, KO)
     let mut mt_runs = Vec::new();
@@ -1076,7 +1089,8 @@ async fn api_benchmark(State(manager): State<Arc<RoomManager>>) -> Response {
                 "rust_hymt2": "In-process Apple Metal GPU + zero-copy live token stream"
             }
         },
-        "asr_benchmark": asr_bench_70k.clone().or_else(|| asr_bench_30m.clone()),
+        "asr_benchmark": asr_bench_bkai.clone().or_else(|| asr_bench_70k.clone()).or_else(|| asr_bench_30m.clone()),
+        "asr_benchmark_bkai": asr_bench_bkai,
         "asr_benchmark_30m": asr_bench_30m,
         "asr_benchmark_70k": asr_bench_70k,
         "metal_mt_benchmarks": mt_runs,
