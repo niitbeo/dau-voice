@@ -1,4 +1,4 @@
-name: Build DAU Voice (macOS & Windows)
+name: Build DAU Voice (Windows & macOS)
 
 on:
   push:
@@ -8,27 +8,6 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-macos-arm64:
-    runs-on: macos-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Run unit tests (Apple Metal GPU)
-        run: cargo test --release
-      - name: Build release binary (Apple Metal GPU)
-        run: cargo build --release
-      - name: Package macOS binary
-        run: |
-          mkdir -p ci-dist
-          cp target/release/auravoice-rs ci-dist/
-          tar -czf dau-voice-macos-arm64.tar.gz -C ci-dist auravoice-rs
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: dau-voice-macos-arm64
-          path: dau-voice-macos-arm64.tar.gz
-
   build-windows-x64-cpu:
     runs-on: windows-latest
     env:
@@ -40,40 +19,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-cpu-static-crt-v2
-      - name: Configure MSVC x64 + Ninja + Static CRT CMake Toolchain & LLVM
+      - name: Configure Static CRT CMake Toolchain & LLVM
         shell: pwsh
         run: |
           if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) {
             choco install llvm -y --no-progress
           }
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
-            choco install ninja -y --no-progress
-          }
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = (& $vswhere -latest -products * -property installationPath).Trim()
-          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-          Write-Host "Loading MSVC environment from $vcvars"
-          $origSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-          foreach ($p in ($env:PATH -split ';')) { if ($p) { [void]$origSet.Add($p.TrimEnd('\')) } }
-          $envLines = cmd.exe /s /c "`"$vcvars`" >nul && set"
-          foreach ($line in $envLines) {
-            if ($line -match '^([^=]+)=(.*)$') {
-              $k = $matches[1]; $v = $matches[2]
-              if ($k -ieq 'PATH') {
-                $added = @($v -split ';' | Where-Object { $_ -and -not $origSet.Contains($_.TrimEnd('\')) })
-                $added | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-              } elseif ($k -in @('INCLUDE','LIB','LIBPATH','VCINSTALLDIR','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion')) {
-                "$k=$v" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-              }
-            }
-          }
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CC=cl.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CXX=cl.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $tc = "$($env:GITHUB_WORKSPACE -replace '\\','/')/cmake/static_crt.cmake"
           "CMAKE_TOOLCHAIN_FILE=$tc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Using CMAKE_TOOLCHAIN_FILE=$tc"
       - name: Run unit tests (Universal Windows CPU)
         run: cargo test --release
       - name: Build release binary (Windows x64 CPU-Universal)
@@ -123,45 +77,23 @@ jobs:
     env:
       LLAMA_STATIC_CRT: "1"
       RUSTFLAGS: "-C target-feature=+crt-static"
+      # Prevents MSBuild --parallel race between vulkan-shaders-gen configure & install steps
+      CMAKE_BUILD_PARALLEL_LEVEL: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-vulkan-static-crt-v2
-      - name: Configure MSVC x64 + Ninja + Static CRT CMake Toolchain & LLVM
+          key: windows-vulkan-msbuild-v1
+      - name: Configure Static CRT CMake Toolchain & LLVM
         shell: pwsh
         run: |
           if (-not (Test-Path "C:\Program Files\LLVM\bin\libclang.dll")) {
             choco install llvm -y --no-progress
           }
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
-            choco install ninja -y --no-progress
-          }
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = (& $vswhere -latest -products * -property installationPath).Trim()
-          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
-          Write-Host "Loading MSVC environment from $vcvars"
-          $origSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-          foreach ($p in ($env:PATH -split ';')) { if ($p) { [void]$origSet.Add($p.TrimEnd('\')) } }
-          $envLines = cmd.exe /s /c "`"$vcvars`" >nul && set"
-          foreach ($line in $envLines) {
-            if ($line -match '^([^=]+)=(.*)$') {
-              $k = $matches[1]; $v = $matches[2]
-              if ($k -ieq 'PATH') {
-                $added = @($v -split ';' | Where-Object { $_ -and -not $origSet.Contains($_.TrimEnd('\')) })
-                $added | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-              } elseif ($k -in @('INCLUDE','LIB','LIBPATH','VCINSTALLDIR','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','UniversalCRTSdkDir','UCRTVersion')) {
-                "$k=$v" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-              }
-            }
-          }
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CC=cl.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CXX=cl.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           $tc = "$($env:GITHUB_WORKSPACE -replace '\\','/')/cmake/static_crt.cmake"
           "CMAKE_TOOLCHAIN_FILE=$tc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CMAKE_GENERATOR=Ninja" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install LunarG Vulkan SDK (Windows)
         shell: pwsh
         run: |
@@ -188,3 +120,24 @@ jobs:
         with:
           name: dau-voice-windows-x64-vulkan
           path: dau-voice-windows-x64-vulkan.zip
+
+  build-macos-arm64:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run unit tests (Apple Metal GPU)
+        run: cargo test --release
+      - name: Build release binary (Apple Metal GPU)
+        run: cargo build --release
+      - name: Package macOS binary
+        run: |
+          mkdir -p ci-dist
+          cp target/release/auravoice-rs ci-dist/
+          tar -czf dau-voice-macos-arm64.tar.gz -C ci-dist auravoice-rs
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dau-voice-macos-arm64
+          path: dau-voice-macos-arm64.tar.gz
