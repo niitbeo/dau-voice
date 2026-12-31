@@ -258,6 +258,21 @@ impl MtQueue {
             g = self.cv.wait(g).ok()?;
         }
     }
+
+    fn close(&self) {
+        if let Ok(mut g) = self.state.lock() {
+            g.closed = true;
+            for lane in &mut g.lanes {
+                while let Some(req) = lane.pop_front() {
+                    drop(req.token_tx);
+                    let _ = req
+                        .reply
+                        .send(Err(anyhow!("Model dịch đang được tải lại / chuyển đổi")));
+                }
+            }
+            self.cv.notify_all();
+        }
+    }
 }
 
 fn is_cancelled(cancel_gen: Option<&(Arc<AtomicU64>, u64)>) -> bool {
@@ -276,6 +291,7 @@ pub struct MetalMtEngine {
     failed: Arc<AtomicBool>,
     flavor: MetalMtFlavor,
     display_label: Arc<String>,
+    model_path: Arc<PathBuf>,
 }
 
 static SHARED_LLAMA_BACKEND: std::sync::OnceLock<std::result::Result<LlamaBackend, String>> =
@@ -307,6 +323,7 @@ impl MetalMtEngine {
         let failed_clone = failed.clone();
         let display_label = Arc::new(format_model_label(flavor, &model_path));
         let label_bg = display_label.clone();
+        let saved_path = Arc::new(model_path.clone());
 
         std::thread::Builder::new()
             .name(format!("auravoice-mt-{:?}", flavor).to_lowercase())
@@ -486,7 +503,16 @@ impl MetalMtEngine {
             failed,
             flavor,
             display_label,
+            model_path: saved_path,
         }
+    }
+
+    pub fn model_path(&self) -> &std::path::Path {
+        self.model_path.as_path()
+    }
+
+    pub fn shutdown(&self) {
+        self.queue.close();
     }
 
     pub fn flavor(&self) -> MetalMtFlavor {

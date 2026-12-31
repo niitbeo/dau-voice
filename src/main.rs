@@ -2,6 +2,7 @@ mod asr;
 mod audio;
 mod config;
 mod google_stt;
+mod model_manager;
 mod mt_cloud;
 mod mt_local;
 mod refiner;
@@ -115,8 +116,8 @@ async fn main() -> anyhow::Result<()> {
 
     let auth_mode = "Direct Loopback + Admin Token (Remote LAN / Cloudflare Locked)";
     println!("============================================================");
-    println!("  DAU Voice v1.1.8 — Multi-Room Offline Conference Live AI");
-    println!("  Da Nang University of Architecture (100% Pure Rust)");
+    println!("  DAU Voice v2.0.0 — Pure-Rust TinyASR + Multi-Room Live AI");
+    println!("  Da Nang University of Architecture (Apache-2.0 / 0đ Offline)");
     println!("============================================================");
     println!("  Cold start   : {:.1} ms", cold_start_ms);
     println!("  Binary size  : {:.2} MB (single static native exe)", current_binary_size_mb());

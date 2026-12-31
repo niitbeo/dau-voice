@@ -46,20 +46,124 @@ pub fn is_valid_lang_code(code: &str) -> bool {
     code == "main" || LANGUAGES.iter().any(|l| l.code == code)
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StorageConfig {
+    #[serde(default)]
+    pub models_dir: Option<String>,
+    /// Preferred Hy-MT3 1.8B quantization: "auto" | "q4" | "q6" | "q8"
+    #[serde(default)]
+    pub mt_quant_prefer: String,
+}
+
+impl StorageConfig {
+    pub fn load(cache_root: &Path) -> Self {
+        let path = cache_root.join("storage.json");
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        let clean = raw.trim_start_matches('\u{FEFF}').trim();
+        serde_json::from_str(clean).unwrap_or_default()
+    }
+
+    pub fn save(&self, cache_root: &Path) -> anyhow::Result<()> {
+        std::fs::create_dir_all(cache_root)?;
+        let path = cache_root.join("storage.json");
+        let json = serde_json::to_string_pretty(self)?;
+        std::fs::write(path, json)?;
+        Ok(())
+    }
+}
+
+/// Validates a user-chosen custom model storage directory (blocks UNC shares, traversal, and OS dirs).
+pub fn validate_custom_models_dir(raw: &str) -> anyhow::Result<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(anyhow::anyhow!("Đường dẫn thư mục không được để trống."));
+    }
+    if trimmed.starts_with("\\\\") || trimmed.starts_with("//") {
+        return Err(anyhow::anyhow!("Không hỗ trợ đường dẫn mạng UNC (\\\\...). Hãy chọn ổ đĩa cục bộ (VD: D:\\DAU-Voice-Models)."));
+    }
+    let path = PathBuf::from(trimmed);
+    if !path.is_absolute() {
+        return Err(anyhow::anyhow!("Vui lòng nhập đường dẫn tuyệt đối (VD: D:\\DAU-Voice-Models)."));
+    }
+    for comp in path.components() {
+        if matches!(comp, std::path::Component::ParentDir) {
+            return Err(anyhow::anyhow!("Đường dẫn không được chứa '..'."));
+        }
+    }
+    let low = trimmed.replace('/', "\\").to_ascii_lowercase();
+    for forbidden in [
+        "c:\\windows",
+        "c:\\program files",
+        "c:\\program files (x86)",
+        "c:\\programdata",
+        "/etc",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/system",
+    ] {
+        if low == forbidden || low.starts_with(&format!("{forbidden}\\")) || low.starts_with(&format!("{forbidden}/")) {
+            return Err(anyhow::anyhow!("Không được lưu model trong thư mục hệ thống ({forbidden})."));
+        }
+    }
+    Ok(path)
+}
+
+/// Returns free disk space in GB for the drive/mount containing `path` (or nearest existing ancestor).
+pub fn disk_free_gb(path: &Path) -> f64 {
+    let mut cur = path.to_path_buf();
+    while !cur.exists() {
+        if let Some(p) = cur.parent() {
+            cur = p.to_path_buf();
+        } else {
+            break;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetDiskFreeSpaceExW(
+                lp_directory_name: *const u16,
+                lp_free_bytes_available_to_caller: *mut u64,
+                lp_total_number_of_bytes: *mut u64,
+                lp_total_number_of_free_bytes: *mut u64,
+            ) -> i32;
+        }
+        let wide: Vec<u16> = cur.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut avail: u64 = 0;
+        let mut total: u64 = 0;
+        let mut free: u64 = 0;
+        let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+        if ok != 0 {
+            return (avail as f64 / (1024.0 * 1024.0 * 1024.0) * 10.0).round() / 10.0;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cur;
+    }
+    0.0
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DiscoveredModels {
     pub cache_root: PathBuf,
-    pub zipformer_vi: Option<PathBuf>,
-    pub zipformer_vi_70k: Option<PathBuf>,
-    pub bkai_gipformer_vi: Option<PathBuf>,
-    pub zipformer_multi: Option<PathBuf>,
-    pub zipformer_fr: Option<PathBuf>,
-    pub whisper_turbo: Option<PathBuf>,
-    pub moonshine_en: Option<PathBuf>,
-    pub moonshine_zh: Option<PathBuf>,
-    pub moonshine_ja: Option<PathBuf>,
-    pub moonshine_ko: Option<PathBuf>,
-    pub silero_vad: Option<PathBuf>,
+    pub models_root: PathBuf,
+    pub mt_quant_prefer: String,
+    pub tinyasr_dir: PathBuf,
+    pub tinyasr_vad: Option<PathBuf>,
+    pub tinyasr_lid: Option<PathBuf>,
+    pub tinyasr_para: Option<PathBuf>,
+    pub tinyasr_vi: Option<PathBuf>,
+    pub tinyasr_en: Option<PathBuf>,
+    pub tinyasr_zh: Option<PathBuf>,
+    pub tinyasr_ja: Option<PathBuf>,
+    pub tinyasr_ko: Option<PathBuf>,
+    pub tinyasr_fr: Option<PathBuf>,
     pub hy_mt2_gguf: Option<PathBuf>,
     pub gemmax2_2b_gguf: Option<PathBuf>,
     pub hy_mt15_7b_gguf: Option<PathBuf>,
@@ -69,26 +173,56 @@ impl DiscoveredModels {
     pub fn discover() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
         let cache_root = home.join(".cache").join("voicerecore");
-        let models = cache_root.join("models");
+        let storage_cfg = StorageConfig::load(&cache_root);
+
+        let models_root = std::env::var("DAU_MODELS_DIR")
+            .ok()
+            .and_then(|s| validate_custom_models_dir(&s).ok())
+            .or_else(|| {
+                storage_cfg
+                    .models_dir
+                    .as_deref()
+                    .and_then(|s| validate_custom_models_dir(s).ok())
+            })
+            .unwrap_or_else(|| cache_root.join("models"));
 
         let dir_if = |name: &str| {
-            let p = models.join(name);
+            let p = models_root.join(name);
             if p.is_dir() { Some(p) } else { None }
         };
 
-        let whisper_turbo = dir_if("sherpa-onnx-whisper-turbo");
-        let silero_vad = whisper_turbo
-            .as_ref()
-            .map(|d| d.join("silero_vad_v5.onnx"))
-            .filter(|p| p.is_file())
-            .or_else(|| {
-                let top = models.join("silero_vad_v5.onnx");
-                if top.is_file() { Some(top) } else { None }
-            });
+        let tinyasr_dir = models_root.join("tinyasr");
+        let tfile = |name: &str| -> Option<PathBuf> {
+            let p = tinyasr_dir.join(name);
+            if p.is_file() { Some(p) } else { None }
+        };
 
-        // Prefer highest-fidelity Hy-MT3 / Hy-MT2 1.8B GGUF (Q8_0 > Q6_K > Q4_K_M > IQ4_XS),
-        // or honor `DAU_HYMT_PREFER=q4|q6|q8` (useful for CPU-only PCs & A/B testing).
-        let prefer_env = std::env::var("DAU_HYMT_PREFER").ok();
+        let tinyasr_vad = tfile("silero_vad.onnx")
+            .or_else(|| {
+                let p = models_root.join("silero_vad_v5.onnx");
+                if p.is_file() { Some(p) } else { None }
+            })
+            .or_else(|| {
+                let p = models_root
+                    .join("sherpa-onnx-whisper-turbo")
+                    .join("silero_vad_v5.onnx");
+                if p.is_file() { Some(p) } else { None }
+            });
+        let tinyasr_lid = tfile("tinylid.bin");
+        let tinyasr_para = tfile("tinypar.tpar");
+        let tinyasr_vi = tfile("vi.tzf");
+        let tinyasr_en = tfile("en-es-it-pt.tzf").or_else(|| tfile("en-ru-uk.tzf"));
+        let tinyasr_zh = tfile("zh.tzf");
+        let tinyasr_ja = tfile("ja.tzf");
+        let tinyasr_ko = tfile("ko.tzf");
+        let tinyasr_fr = tfile("fr-de.tzf");
+
+        // Prefer env override `DAU_HYMT_PREFER`, else persisted UI selection in storage.json
+        let prefer_str = std::env::var("DAU_HYMT_PREFER")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| storage_cfg.mt_quant_prefer.clone());
+
         let find_best_hymt_18b = |dir: &Path| -> Option<PathBuf> {
             let names: Vec<String> = std::fs::read_dir(dir)
                 .ok()?
@@ -96,7 +230,14 @@ impl DiscoveredModels {
                 .filter(|e| e.path().is_file())
                 .map(|e| e.file_name().to_string_lossy().to_string())
                 .collect();
-            let chosen = pick_hymt_18b_filename(&names, prefer_env.as_deref())?;
+            let chosen = pick_hymt_18b_filename(
+                &names,
+                if prefer_str.is_empty() || prefer_str == "auto" {
+                    None
+                } else {
+                    Some(prefer_str.as_str())
+                },
+            )?;
             Some(dir.join(chosen))
         };
 
@@ -134,46 +275,69 @@ impl DiscoveredModels {
                     })
             });
 
-        let has_transducer_files = |d: &Path| -> bool {
-            d.join("tokens.txt").is_file()
-                && std::fs::read_dir(d)
-                    .ok()
-                    .map(|rd| {
-                        rd.flatten().any(|e| {
-                            e.file_name()
-                                .to_string_lossy()
-                                .to_ascii_lowercase()
-                                .ends_with(".onnx")
-                        })
-                    })
-                    .unwrap_or(false)
-        };
-        let zipformer_vi = dir_if("zipformer-30m-streaming-vi")
-            .or_else(|| dir_if("sherpa-onnx-zipformer-vi-30M-int8-2026-02-09"));
-        let zipformer_vi_70k = dir_if("sherpa-onnx-zipformer-vi-int8-2025-04-20")
-            .or_else(|| dir_if("sherpa-onnx-zipformer-vi-2025-04-20"))
-            .filter(|d| has_transducer_files(d));
-        let bkai_gipformer_vi = dir_if("bkai-gipformer-vi-int8")
-            .or_else(|| dir_if("bkai-gipformer-rs"))
-            .filter(|d| has_transducer_files(d));
-
         Self {
             cache_root,
-            zipformer_vi,
-            zipformer_vi_70k,
-            bkai_gipformer_vi,
-            zipformer_multi: dir_if("sherpa-onnx-streaming-zipformer-ar_en_id_ja_ru_th_vi_zh-2025-02-10"),
-            zipformer_fr: dir_if("sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06"),
-            whisper_turbo,
-            moonshine_en: dir_if("sherpa-onnx-moonshine-base-en-quantized-2026-02-27"),
-            moonshine_zh: dir_if("sherpa-onnx-moonshine-base-zh-quantized-2026-02-27"),
-            moonshine_ja: dir_if("sherpa-onnx-moonshine-base-ja-quantized-2026-02-27"),
-            moonshine_ko: dir_if("sherpa-onnx-moonshine-tiny-ko-quantized-2026-02-27"),
-            silero_vad,
+            models_root,
+            mt_quant_prefer: if prefer_str.is_empty() {
+                "auto".to_string()
+            } else {
+                prefer_str
+            },
+            tinyasr_dir,
+            tinyasr_vad,
+            tinyasr_lid,
+            tinyasr_para,
+            tinyasr_vi,
+            tinyasr_en,
+            tinyasr_zh,
+            tinyasr_ja,
+            tinyasr_ko,
+            tinyasr_fr,
             hy_mt2_gguf,
             gemmax2_2b_gguf,
             hy_mt15_7b_gguf,
         }
+    }
+
+    pub fn has_any_tinyasr(&self) -> bool {
+        self.tinyasr_vad.is_some()
+            && (self.tinyasr_vi.is_some()
+                || self.tinyasr_en.is_some()
+                || self.tinyasr_zh.is_some()
+                || self.tinyasr_ja.is_some()
+                || self.tinyasr_ko.is_some()
+                || self.tinyasr_fr.is_some())
+    }
+
+    /// Maps an NLLB language code (e.g. `"vie_Latn"`, `"eng_Latn"`, `"deu_Latn"`) to the installed
+    /// TinyASR `.tzf` model file and its internal TinyASR language tag.
+    pub fn tinyasr_for_lang(&self, nllb_code: &str) -> Option<(PathBuf, &'static str)> {
+        match nllb_code {
+            "vie_Latn" => self.tinyasr_vi.clone().map(|p| (p, "vi")),
+            "eng_Latn" => self.tinyasr_en.clone().map(|p| (p, "en")),
+            "spa_Latn" => self.tinyasr_en.clone().map(|p| (p, "es")),
+            "ita_Latn" => self.tinyasr_en.clone().map(|p| (p, "it")),
+            "por_Latn" => self.tinyasr_en.clone().map(|p| (p, "pt")),
+            "zho_Hans" => self.tinyasr_zh.clone().map(|p| (p, "zh-Hans")),
+            "zho_Hant" => self.tinyasr_zh.clone().map(|p| (p, "zh-Hant")),
+            "jpn_Jpan" => self.tinyasr_ja.clone().map(|p| (p, "ja")),
+            "kor_Hang" => self.tinyasr_ko.clone().map(|p| (p, "ko")),
+            "fra_Latn" => self.tinyasr_fr.clone().map(|p| (p, "fr")),
+            "deu_Latn" => self.tinyasr_fr.clone().map(|p| (p, "de")),
+            _ => None,
+        }
+    }
+
+    /// Returns the list of TinyLID short codes corresponding to currently installed TinyASR models.
+    pub fn installed_lid_codes(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.tinyasr_vi.is_some() { out.push("vi"); }
+        if self.tinyasr_en.is_some() { out.push("en"); }
+        if self.tinyasr_zh.is_some() { out.push("zh"); }
+        if self.tinyasr_ja.is_some() { out.push("ja"); }
+        if self.tinyasr_ko.is_some() { out.push("ko"); }
+        if self.tinyasr_fr.is_some() { out.push("fr"); }
+        out
     }
 }
 
@@ -540,5 +704,17 @@ mod tests {
             pick_hymt_18b_filename(&imat_only, None).as_deref(),
             Some("Hy-MT3-1.8B.i1-IQ4_XS.gguf")
         );
+    }
+
+    #[test]
+    fn test_validate_custom_models_dir_safety() {
+        assert!(validate_custom_models_dir("D:\\DAU-Voice-Models").is_ok());
+        assert!(validate_custom_models_dir("E:/Models/DAU").is_ok());
+        assert!(validate_custom_models_dir("").is_err());
+        assert!(validate_custom_models_dir("relative/path").is_err());
+        assert!(validate_custom_models_dir("\\\\server\\share\\models").is_err());
+        assert!(validate_custom_models_dir("D:\\models\\..\\Windows").is_err());
+        assert!(validate_custom_models_dir("C:\\Windows\\Temp").is_err());
+        assert!(validate_custom_models_dir("C:\\Program Files\\DAU").is_err());
     }
 }

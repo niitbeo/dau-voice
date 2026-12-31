@@ -2,18 +2,18 @@
 
 <img src="desktop-tauri/src-tauri/icons/128x128.png" alt="DAU Voice Logo" width="88" height="88" />
 
-# DAU Voice
+# DAU Voice v2.0
 
 **Hệ thống Phiên dịch & Phụ đề Hội nghị Đa phòng Thời gian thực (100% Pure Rust + Tauri v2)**  
 *Phát triển cho Đại học Kiến trúc Đà Nẵng (DAU) — Chạy 100% Ngoại tuyến `0đ` hoặc Hybrid Google Cloud*
 
 [![Rust](https://img.shields.io/badge/Core-100%25%20Pure%20Rust-orange?logo=rust)](https://www.rust-lang.org/)
-[![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20(.exe)-24C8DB?logo=tauri)](https://tauri.app/)
+[![TinyASR](https://img.shields.io/badge/ASR-Telegram%20TinyASR%20(Apache--2.0)-0EA5E9)](crates/tinyasr)
+[![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20%2B%20System%20Tray-24C8DB?logo=tauri)](https://tauri.app/)
 [![Vulkan GPU](https://img.shields.io/badge/Inference-Vulkan%20%7C%20Metal%20%7C%20CPU-7C3AED)](#tối-ưu-phần-cứng--hiệu-năng)
-[![Multi-Room](https://img.shields.io/badge/Architecture-Multi--Room%20(24%20phòng)-10B981)](#kiến-trúc-đa-phòng-multi-room)
-[![Downloads](https://img.shields.io/badge/Windows%20Installer-v1.1.8%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
+[![Downloads](https://img.shields.io/badge/Windows%20Installer-v2.0.0%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
 
-[Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng nổi bật](#-tính-năng-nổi-bật) · [Giao diện thực tế](#-giao-diện-thực-tế) · [So sánh Model](#-so-sánh-model-tốc-độ--chất-lượng-dịch-đo-thực-tế) · [Bộ Model AI](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-2026) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
+[Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng mới v2.0](#-có-gì-mới-ở-dau-voice-v200) · [Giao diện thực tế](#-giao-diện-thực-tế) · [So sánh Model](#-so-sánh-model-v20-tinyasr-vs-v118-đo-thực-tế) · [Kho Model 1-Click](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-v20) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
 
 </div>
 
@@ -21,43 +21,53 @@
 
 ## Tổng quan
 
-**DAU Voice** là hệ thống phiên dịch & phụ đề trực tiếp cho hội thảo quốc tế, giảng đường và sự kiện đa ngôn ngữ — được viết hoàn toàn bằng **Rust** (`sherpa-onnx` + `llama-cpp-2` + `cpal` + `axum`) và đóng gói thành ứng dụng Desktop **Tauri v2** gọn nhẹ cho Windows.
+**DAU Voice v2.0** là hệ thống phiên dịch & phụ đề trực tiếp cho hội thảo quốc tế, giảng đường và sự kiện đa ngôn ngữ — được viết **100% bằng Pure Rust** (**Telegram `TinyASR`** `Apache-2.0` + `llama-cpp-2` `Hy-MT3 1.8B` + `cpal` + `axum`) và đóng gói thành ứng dụng Desktop **Tauri v2** siêu gọn có **Khay hệ thống (System Tray)** cho Windows.
 
-Hệ thống hỗ trợ tối ưu **6 ngôn ngữ đối tác trọng điểm** (**Việt · Anh · Nhật · Hàn · Trung · Pháp**) cùng hơn **100 ngôn ngữ mở rộng**, hoạt động theo **2 chế độ linh hoạt**:
+Hệ thống hỗ trợ tối ưu **6 ngôn ngữ đối tác trọng điểm** (**Việt · Anh · Trung · Nhật · Hàn · Pháp**, tặng kèm **Tây Ban Nha · Ý · Bồ Đào Nha · Đức** miễn phí trong cùng file) cùng **tự động nhận diện 78 ngôn ngữ (`TinyLID`)** và dịch **102 ngôn ngữ Offline**, hoạt động theo **2 chế độ linh hoạt**:
 
-1. **100% Ngoại tuyến (`0đ` chi phí API):** Chạy trực tiếp trên GPU cục bộ (Vulkan / Apple Metal) hoặc CPU, bảo mật dữ liệu nội bộ tuyệt đối, không phụ thuộc Internet hội trường.
-2. **Hybrid / Google Cloud API:** Kết hợp nhận diện giọng nói nội bộ (`0đ`) hoặc Google Cloud STT với Google Cloud Translate v2 cho những máy chủ không có GPU rời hoặc cần mở đồng thời 10–20 phòng họp.
+1. **100% Ngoại tuyến (`0đ` chi phí API):** Nghe bằng **TinyASR thuần Rust trên CPU** (~31× thời gian thực, không tốn GPU) và dịch bằng **`Hy-MT3 1.8B`** trên GPU Vulkan / Apple Metal hoặc CPU — bảo mật dữ liệu nội bộ tuyệt đối, không phụ thuộc Internet hội trường.
+2. **Hybrid / Google Cloud API:** Kết hợp nghe giọng nói Offline `TinyASR` (`0đ`) với Google Cloud Translate v2 (`0,15–0,31s/câu`) cho những laptop không có GPU rời hoặc cần mở đồng thời 10–20 phòng họp.
 
 ---
 
-## ✨ Tính năng nổi bật
+## 🚀 Có gì mới ở DAU Voice v2.0.0
+
+- **🔥 Thay toàn bộ `sherpa-onnx` C++/ONNX bằng 100% Pure Rust Telegram `TinyASR` (`Apache-2.0`):**
+  - Tổng bộ nghe **6 ngôn ngữ chính** giảm mạnh từ **`667 MB` → `246 MB`** *(tải qua mạng nén gzip chỉ còn **`211 MB`** — giảm 63% dung lượng!)*.
+  - File cài đặt nhỏ kỷ lục: bản **CPU-Universal** chỉ còn **`5,77 MB`** (lõi `14,83 MB`, **0 `vulkan-1.dll`**) và bản **GPU Vulkan** chỉ còn **`10,40 MB`** (lõi `57,97 MB`).
+  - **Tự điền dấu câu (`.` `,` `?`), viết hoa tên riêng, chữ số** ngay từ bước nhận giọng nói và hỗ trợ **ưu tiên từ khóa hội trường (`set_context_phrases`)**.
+  - **Giấy phép thương mại sạch 100% (`Apache-2.0` + `MIT`):** Không còn model `CC BY-NC 4.0` giới hạn phi thương mại.
+- **🌐 Tự động nhận diện 78 ngôn ngữ (`TinyLID` — `4,24 MB`):**
+  - Chọn **`Tự động nhận diện (Đa ngôn ngữ)`** ở mục *Ngôn ngữ nói*: khi diễn giả Việt, Anh, Nhật, Hàn, Trung, Pháp lên phát biểu xen kẽ, hệ thống tự nhận biết trong **`55–74 ms`** (độ chính xác đo thực tế `10/10`) và tự chuyển bộ nghe tương ứng mà không cần kỹ thuật viên đổi tay.
+- **📦 Kho Model AI tải 1-Click & Đổi ổ lưu (`D:\` / `E:\` chống đầy ổ C):**
+  - Bấm nút **Kho Model** ngay trên thanh tiêu đề để tải trọn bộ 6 ngôn ngữ (`211 MB`) chỉ với **1 cú bấm**, theo dõi `%` trực tiếp, xóa bớt ngôn ngữ không dùng, và **chuyển nóng `Hy-MT3 Q4_K_M` ↔ `Q8_0`** không cần khởi động lại.
+  - Hỗ trợ nhập thư mục lưu mới (VD: `D:\DAU-Voice-Models`) kèm tùy chọn **tự động di chuyển model cũ sang ổ mới** (chặn an toàn đường dẫn UNC, `..` và thư mục hệ thống Windows).
+- **🛡️ Khay hệ thống (System Tray) & Chống bấm nhầm đóng hội nghị:**
+  - Nếu **đang có phòng phiên dịch trực tiếp** mà người vận hành lỡ tay bấm nút `X` đóng cửa sổ, ứng dụng sẽ **tự thu gọn xuống Khay hệ thống Windows** (giữ nguyên âm thanh, màn chiếu LED và 100+ điện thoại QR chạy không đứt quãng!). Khi hội nghị đã dừng, bấm `X` hoặc chọn *Thoát hoàn toàn DAU Voice* từ khay sẽ thoát sạch và đóng lõi AI nền (`0` tiến trình dư).
+
+---
+
+## ✨ Tính năng Hội nghị Cốt lõi
 
 - **🏢 Kiến trúc Đa phòng (Multi-Room — lên tới 24 phòng song song):**
-  - Một máy chủ trung tâm duy nhất phục vụ đồng thời nhiều hội trường (VD: *Phòng A dịch Việt → Anh*, *Phòng B dịch Việt → Nhật*).
-  - **Dùng chung 1 lõi GPU VRAM (`SharedCore`)**, không nhân đôi bộ nhớ khi mở thêm phòng; trong khi **cô lập 100%** âm thanh, bộ ASR, lịch sử, mã QR, màn hình chiếu và danh sách khán giả của từng phòng.
-  - Hỗ trợ **mã PIN chủ tọa** cho từng phòng để ngăn người khác bấm nhầm nút dừng / đổi cấu hình.
+  - Một máy chủ trung tâm phục vụ đồng thời nhiều hội trường (VD: *Phòng A dịch Việt → Anh*, *Phòng B dịch Việt → Nhật*).
+  - **Dùng chung 1 lõi GPU VRAM (`SharedCore`) & bộ nhớ đệm `TinyASR` (`TinyAsrPool`)**, không nhân đôi bộ nhớ khi mở thêm phòng; trong khi **cô lập 100%** âm thanh, lịch sử (tới **5.000 câu/phòng**), mã QR, màn hình chiếu và mã PIN chủ tọa.
 - **📱 Tối ưu 100+ điện thoại khán giả quét QR cùng lúc:**
   - Khán giả quét mã QR xem phụ đề ngay trên trình duyệt di động (`0 MB` cài đặt), tự chọn ngôn ngữ riêng (Song ngữ / Chỉ bản dịch / Nghe đọc TTS qua tai nghe).
-  - Cơ chế **khử trùng lặp theo ngôn ngữ (1-to-N Fanout Dedup)**: 100 điện thoại chọn 3 ngôn ngữ chỉ kích hoạt đúng **3 lượt dịch/câu**; người chọn đúng ngôn ngữ diễn giả được gửi thẳng trong `0 ms / 0đ`.
-  - Tự động dọn kết nối treo sau 75s và phân tán kết nối lại (jitter `1,2–3,7s`) tránh nghẽn mạng Wi-Fi hội trường.
+  - **Khử trùng lặp theo ngôn ngữ (1-to-N Fanout Dedup):** 100 điện thoại chọn 3 ngôn ngữ chỉ kích hoạt đúng **3 lượt dịch/câu**; người chọn đúng ngôn ngữ diễn giả được gửi thẳng trong **`0 ms / 0đ`**.
+  - Tự hồi phục kết nối iOS/Android sau khóa màn hình trong `< 3 giây` và dọn kết nối treo sau `75 giây`.
 - **🎯 Chất lượng dịch thuật học thuật chuẩn hội nghị:**
-  - **Ngữ cảnh song ngữ trượt (Bilingual Context Window):** Đưa cặp câu gốc & bản dịch trước đó cùng văn phong thuyết trình hội nghị vào `Hy-MT3` để giữ nhất quán đại từ và tên riêng.
-  - **Chặn cắt câu lơ lửng (Anti-Dangling Semantic Guard) & Lọc nói lắp (Disfluency Removal):** Tránh ngắt đôi cụm danh từ và lọc tự động các từ đệm khẩu ngữ (`ờ`, `à`, lặp từ) trước khi dịch.
-  - **Ưu tiên thuật ngữ & tên riêng ngay từ bước nghe (Native BPE Hotwords):** Tích hợp từ điển chuyên ngành (Kiến trúc – Quy hoạch, Xây dựng, CNTT/AI, Y – Dược, Kinh tế – Luật) vào bộ giải mã `Zipformer-70k`.
-  - **Nhịp nhả chữ êm mắt chuẩn Teleprompter (`20 CPS` / `16 CPS`):** Hiển thị mượt mà không giật mắt trên cả Studio, Màn hình LED và Điện thoại.
+  - Ngữ cảnh song ngữ trượt (**Bilingual Context Window**), chặn cắt câu lơ lửng (**Anti-Dangling Guard**), lọc nói lắp (**Disfluency Removal**), và từ điển chuyên ngành 6 ngôn ngữ (Kiến trúc – Quy hoạch, Xây dựng, CNTT/AI, Y – Dược, Kinh tế – Luật).
+  - Nhịp nhả chữ êm mắt chuẩn Teleprompter (**`20 CPS` / `16 CPS`**) đồng bộ trên Studio, Màn hình LED và Điện thoại.
 - **🎙️ Thu âm linh hoạt tại chỗ & từ xa (`AudioWorkletNode`):**
-  - Thu trực tiếp âm thanh loa hệ thống (**WASAPI Loopback** trên Windows / **CoreAudio** trên macOS) hoặc Micro bàn hội trường.
-  - Thu từ xa qua trình duyệt Chrome (**Âm thanh Tab / YouTube** hoặc **Micro laptop**) bằng `AudioWorkletNode` chạy luồng audio riêng, không bị bóp khi chuyển tab.
-- **📦 Đóng gói gọn nhẹ, 0 DLL rời (2 phiên bản GPU & CPU-Universal):**
-  - **Bản GPU Vulkan** [DAU-Voice-1.1.8-x64-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~14,7 MB`) cho máy có card NVIDIA/AMD/Intel Iris Xe.
-  - **Bản CPU-Universal** [DAU-Voice-1.1.8-x64-CPU-setup.exe](https://github.com/niitbeo/dau-voice/releases/latest) (`~10,1 MB`, **0 `vulkan-1.dll`**) chạy trên **mọi laptop Windows 10/11 không có card đồ họa rời**, không cần Python, Rust hay Visual C++ Redistributable.
+  - Thu trực tiếp âm thanh loa máy tính (**WASAPI Loopback** / **CoreAudio**) hoặc Micro Mixer hội trường; hỗ trợ thu từ xa qua trình duyệt Chrome (**Âm thanh Tab / YouTube** hoặc **Micro laptop**) bằng `AudioWorkletNode`.
 
 ---
 
 ## 🖼️ Giao diện thực tế
 
 ### 1. Bảng Điều khiển Studio Chính (`/`)
-Giao diện điều hành trực quan với 3 cột: điều khiển nguồn âm thanh & mã QR bên trái, khung hiển thị câu mới nhất (nhịp 20 CPS) & lịch sử xuất Biên bản/Phụ đề/Excel ở giữa, và khung tóm tắt từ khóa chuyên ngành Offline `0đ` bên phải.
+Giao diện 3 cột với nút **Kho Model** 1-click, lựa chọn *Tự động nhận diện (Đa ngôn ngữ)*, khung câu mới nhất (nhịp 20 CPS), xuất Biên bản / Phụ đề SRT / Excel và tóm tắt từ khóa chuyên ngành Offline `0đ`.
 
 ![Giao diện Studio chính DAU Voice](docs/screenshots/studio-main.png)
 
@@ -80,24 +90,26 @@ Thiết kế chuẩn di động, chỉ cần quét QR để chọn ngôn ngữ p
 
 ---
 
-## 🏗️ Kiến trúc Hệ thống
+## 🏗️ Kiến trúc Hệ thống (v2.0 Pure Rust)
 
 ```mermaid
 flowchart LR
   subgraph Sources["Nguồn âm thanh hội trường"]
-    A1["PC chủ (WASAPI Loopback / Mic)"]
+    A1["PC chủ (WASAPI Loopback / Mixer Mic)"]
     A2["Laptop phòng xa (Chrome AudioWorkletNode)"]
   end
 
-  subgraph Server["DAU Voice Server (Pure Rust · Axum)"]
+  subgraph Server["DAU Voice v2.0 Server (100% Pure Rust · Axum)"]
     RM["RoomManager (Tối đa 24 phòng + PIN chủ tọa)"]
+    MM["ModelManager (Tải 1-Click HF · Đổi ổ D:/E: · Q4/Q8 Hot-Swap)"]
     subgraph Room["Mỗi Phòng độc lập (AppState)"]
-      ASR["ASR riêng (Zipformer / Moonshine v2 / Kroko / Google STT)"]
+      ASR["Telegram TinyASR (Pure Rust INT4 + Silero VAD + TinyLID 78 NN)"]
       STAB["Stabilizer & Disfluency Filter"]
-      HIST["Lịch sử · Từ điển · Xuất MD/SRT/CSV"]
+      HIST["Lịch sử 5.000 câu · Từ điển · Xuất MD/SRT/CSV"]
     end
     subgraph Core["SharedCore (Dùng chung toàn Server)"]
-      GPU["Hy-MT3-1.8B Vulkan/Metal GPU (1 bản VRAM)"]
+      POOL["TinyAsrPool (LRU cache 3 ngôn ngữ)"]
+      GPU["Hy-MT3-1.8B Vulkan/Metal/CPU (1 bản VRAM)"]
       CLOUD["Google Cloud Translate v2 (HTTP/2 Pool)"]
     end
   end
@@ -110,7 +122,9 @@ flowchart LR
 
   A1 --> RM
   A2 --> RM
+  MM -.-> Core
   RM --> ASR --> STAB
+  POOL -.-> ASR
   STAB --> GPU
   STAB --> CLOUD
   GPU --> HIST
@@ -122,108 +136,72 @@ flowchart LR
 
 ---
 
-## 🧠 Bộ Model AI Offline 6 Ngôn ngữ Chính (2026)
+## 🧠 Bộ Model AI Offline 6 Ngôn ngữ Chính (v2.0)
 
-Toàn bộ bộ model Offline tinh gọn cho 6 ngôn ngữ chính chỉ chiếm **~2,50 GB** ổ đĩa (đặt tại `%USERPROFILE%\.cache\voicerecore\models\` trên Windows hoặc `~/.cache/voicerecore/models/` trên macOS/Linux):
+Trong **DAU Voice v2.0**, bạn có thể bấm **Kho Model** ngay trong ứng dụng để tự tải về (hoặc đổi thư mục lưu sang `D:\DAU-Voice-Models`). Toàn bộ gói Offline gọn nhất (**`CompactCPU`**) chỉ còn **`1,50 GB`** (giảm từ `2,50 GB` ở v1.1.6!):
 
-| Vai trò | Model khuyến nghị (Bản mới nhất 2026) | Dung lượng | Nguồn tải |
-|---|---|---:|---|
-| **Dịch thuật 102 ngôn ngữ** *(Chính)* | `Hy-MT3-1.8B-Q8_0.gguf` *(hoặc `Q4_K_M` ~1,1 GB cho máy RAM 8 GB)* | 1.820 MB | [Tencent Hy-MT3-1.8B-GGUF (HuggingFace)](https://huggingface.co/tencent) |
-| **Nghe Tiếng Việt (Pass-1 Live)** | `zipformer-30m-streaming-vi` | 48,7 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Chuẩn hóa Tiếng Việt (Pass-2 Ưu tiên + Hotwords)** | `bkai-gipformer-vi-int8` *(67M, 11.100h + RL WER, giỏi 3 miền & Việt-Anh · `CC BY-NC 4.0`)* | 75,4 MB | [BKAI Research (bkai-gipformer-rs)](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs) |
-| **Chuẩn hóa Tiếng Việt (Pass-2 Dự phòng thương mại)** | `sherpa-onnx-zipformer-vi-int8-2025-04-20` *(68M, 70.000 giờ · `Apache-2.0`)* | 73,5 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Nghe Tiếng Anh** | `sherpa-onnx-moonshine-base-en-quantized-2026-02-27` | 134,9 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Nghe Tiếng Nhật** | `sherpa-onnx-moonshine-base-ja-quantized-2026-02-27` | 135,5 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Nghe Tiếng Trung** | `sherpa-onnx-moonshine-base-zh-quantized-2026-02-27` | 135,0 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Nghe Tiếng Hàn** | `sherpa-onnx-moonshine-tiny-ko-quantized-2026-02-27` | 69,1 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Nghe Tiếng Pháp** | `sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06` | 68,0 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-| **Phát hiện giọng nói (VAD)** | `silero_vad_v5.onnx` *(đặt tại thư mục gốc `models\`)* | 2,2 MB | [k2-fsa/sherpa-onnx Releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models) |
-
-> **Mẹo triển khai máy yếu / không GPU:** Có thể dùng bản `Hy-MT3-1.8B-Q4_K_M.gguf` (~1,1 GB — giảm 40% dung lượng và tăng tốc CPU) hoặc bật chế độ **Google Cloud** trực tiếp trong mục **Cài đặt** (không cần chép bộ model Offline).
-
----
-
-## ⚖️ So sánh Model: Tốc độ & Chất lượng Dịch (Đo thực tế)
-
-### 1. Nhận giọng Tiếng Việt (ASR Pass-2): `BKAI-GipFormer 70M` (Mới · Mặc định) vs `Zipformer-70k` (Cũ)
-
-Đo đối đầu trực tiếp trên **43 câu / 279,6 giây (~5 phút)** băng ghi âm tọa đàm thực tế thuộc 5 lĩnh vực (Kiến trúc – Quy hoạch, AI & Giáo dục, Kinh tế – Tài chính, Xây dựng PCCC, Y khoa — cùng lát cắt Silero VAD v5, beam=4, 4 luồng CPU + 16 cụm BPE Hotwords DAU):
-
-| Tiêu chí | `Zipformer-70k` *(Cũ · `Apache-2.0`)* | `BKAI-GipFormer 70M` *(Mới · `CC BY-NC 4.0`)* | Kết luận |
-|---|---|---|---|
-| **Huấn luyện & Dữ liệu** | 70.000h tiếng Việt (họ `hynt`) | 11.100h đồng thuận 3 hệ ASR + **115h Việt–Anh YouTube** + **học tăng cường RL tối ưu WER** | **BKAI hiện đại hơn** |
-| **Dung lượng model `int8`** | `73,5 MB` | `75,4 MB` (`+1,9 MB`, tăng `0 MB` cho file `.exe`) | **Ngang nhau** |
-| **Thời gian nạp lạnh** | `3.031 ms` | **`2.752 ms`** | **BKAI nhanh hơn ~10%** |
-| **Tốc độ giải mã 279,6s speech** | `6.568 ms` (`RTF = 0,0235x` · **42,6×**) | **`6.554 ms`** (**`RTF = 0,0234x` · 42,7×**) | **Ngang nhau (Siêu nhanh)** |
-| **Giọng 3 miền Bắc–Trung–Nam (`ViMD`)** | WER `7,22% – 7,45%` | **WER `6,53%`** *(Top #1 — lợi rõ cho giọng Đà Nẵng / miền Trung & Nam)* | **BKAI thắng rõ** |
-| **Giáo dục / Giảng đường (`G-Group Edu`)** | WER `24,19% – 26,12%` | **WER `22,12%`** *(Top #1 — giảm 2–4% lỗi từ)* | **BKAI thắng rõ** |
-| **Việt–Anh pha trộn (Code-switching)** | Hay nghe sai chữ tiếng Anh | **Nghe chuẩn thẳng thuật ngữ tiếng Anh** | **BKAI thắng áp đảo** |
-| **Tự lọc từ đệm khẩu ngữ (`ờ/à/ừm`)** | Hay giữ rác `ờ`, `à`, `ơ`, `ừm` | **Tự lược sạch từ đệm** → dịch phía sau mượt hơn | **BKAI thắng rõ** |
-| **Đọc tin tức chuẩn phòng thu (`VLSP`)** | **WER `6,59% – 10,38%`** | WER `10,60% – 10,74%` | **70k nhỉnh nhẹ** |
-| **Giấy phép sử dụng** | **`Apache-2.0`** *(dùng tự do kể cả thương mại)* | **`CC BY-NC 4.0`** *(phi thương mại: giảng dạy, hội thảo trường học, nghiên cứu)* | **70k thoáng về thương mại** |
-
-#### Ví dụ thực tế câu-theo-câu trên băng ghi âm hội thảo (Cùng 1 đoạn âm thanh)
-
-| Lĩnh vực | `Zipformer-70k` (Cũ) | `BKAI-GipFormer 70M` (Mới) | Bản dịch `EN` đầu ra (`v1.1.6`) |
-|---|---|---|---|
-| **Kiến trúc** *(TS.KTS Ngô Viết Nam Sơn)* | `...mườ chữ cái này thì ờ nó tên là` **`CTY DE`** | `...mười chữ cái này thì nó tên là` **`CITY DESIGN`** | *"...these ten letters make up the name **city design**"* |
-| **Kiến trúc** *(Triết lý đô thị)* | `đầu tiên đó là` **`COMMENTION`** `chữ C ha...` | `đầu tiên đó là` **`COMMUNICATION`** `chữ C ha...` | *"...first important thing... is **communication**..."* |
-| **Kiến trúc** *(Đa ngành)* | `chữ Y là` **`INTERPLANDERY`** `là văn hóa hợp tác đa ngành` | `chữ Y là` **`INTERDISCIPLINARY`** `là văn hóa hợp tác đa ngành` | *"**Interdisciplinary** is a multi-disciplinary collaborative culture..."* |
-| **Kiến trúc** *(Định hướng)* | `kế đến là` **`CRASION D`** `là văn hóa quản lý...` | `kế đến là` **`DIRECTION chữ D`** `là văn hóa quản lý...` | *"...next is **Direction**..."* |
-| **AI & Giáo dục** *(VTV24)* | **`tinh thế`** `... dùng` **`A I`** `... điều khiển` **`A I`** | **`chính thế`** `... dùng` **`AI`** `... điều khiển` **`AI`** | *"...previously we used **AI** passively..."* |
-| **Kinh tế** *(VTV Index)* | `...áp dụng` **`RUM TÍN DỤNG`** `từ năm nào ạ` | `...áp dụng` **`ROOM TÍN DỤNG`** `từ năm nào ạ` | *"...applying a **credit room** since which year?"* |
-
-> **Tự động an toàn:** Trong DAU Voice `v1.1.6`, chế độ mặc định ưu tiên **`BKAI-GipFormer 70M`** nhưng có thể đổi sang **`Zipformer-70k (Apache-2.0)`** trong 1 cú click ở mục **Cài đặt**, và tự động lùi về `Zipformer-70k` nếu máy mới chưa chép model BKAI.
+| Vai trò | File Model (Chính hãng) | Tải về (.gz) | Ổ đĩa | Giấy phép |
+|---|---|---:|---:|---|
+| **Lọc tiếng ồn & Ngắt câu** | `tinyasr/silero_vad.onnx` | 1,85 MB | 2,10 MB | MIT |
+| **Tự nhận diện 78 ngôn ngữ** | `tinyasr/tinylid.bin` | 3,70 MB | 4,24 MB | Apache-2.0 |
+| **Nghe Tiếng Việt** *(dấu câu + viết hoa + số)* | `tinyasr/vi.tzf` | 35,09 MB | 39,27 MB | Apache-2.0 |
+| **Nghe Tiếng Anh** *(+ Tây Ban Nha, Ý, Bồ Đào Nha)* | `tinyasr/en-es-it-pt.tzf` | 30,71 MB | 35,21 MB | Apache-2.0 |
+| **Nghe Tiếng Trung** *(Giản thể & Phồn thể)* | `tinyasr/zh.tzf` | 35,52 MB | 47,54 MB | Apache-2.0 |
+| **Nghe Tiếng Nhật** *(Kanji + Kana + dấu câu)* | `tinyasr/ja.tzf` | 36,97 MB | 41,30 MB | Apache-2.0 |
+| **Nghe Tiếng Hàn** *(chống lặp từ)* | `tinyasr/ko.tzf` | 36,02 MB | 40,28 MB | Apache-2.0 |
+| **Nghe Tiếng Pháp** *(+ Tiếng Đức)* | `tinyasr/fr-de.tzf` | 30,78 MB | 35,30 MB | Apache-2.0 |
+| **Cộng toàn bộ lõi Nghe 6 NN (+4 NN châu Âu)** | **8 file TinyASR** | **`210,6 MB`** | **`245,2 MB`** | **Apache-2.0** |
+| **Dịch 102 NN Gọn (Khuyên dùng)** | `hy-mt2-1.8b-gguf/Hy-MT3-1.8B-Q4_K_M.gguf` | 1.286 MB | 1.286 MB | Tencent Open |
+| **Dịch 102 NN Chuẩn gốc GPU (Tùy chọn)** | `hy-mt2-1.8b-gguf/Hy-MT3-1.8B-Q8_0.gguf` | 1.820 MB | 1.820 MB | Tencent Open |
 
 ---
 
-### 2. Dịch thuật & Lượng tử hóa: `Hy-MT3-1.8B Q8_0` vs `Q4_K_M` (GPU vs CPU) vs `Hybrid Cloud`
+## ⚖️ So sánh Model: v2.0 `TinyASR` vs v1.1.8 (Đo thực tế)
 
-Đo trực tiếp trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** trên cùng **8 câu hội thảo 6 ngôn ngữ 2 chiều** (`VI → EN/JA/KO/ZH/FR`, `EN/JA/ZH → VI`):
+### 1. Bộ Nhận dạng Giọng nói 6 Ngôn ngữ: `Telegram TinyASR` (v2.0) vs `sherpa-onnx` cũ (v1.1.8)
 
-| Tiêu chí | **GPU Vulkan `Q8_0`** *(1,82 GB)* | **GPU Vulkan `Q4_K_M`** *(1,29 GB · Chính hãng Tencent)* | **CPU-Universal `Q4_K_M`** *(không card rời)* | **Hybrid Google Cloud** *(Nghe Offline CPU + Dịch Cloud)* |
+Đo trực tiếp trên **10 băng ghi âm hội thảo thực tế (`540 giây` — 9 phút)** thuộc đủ 6 ngôn ngữ (`VI`, `EN`, `JA`, `KO`, `ZH`, `FR`, chạy 100% trên CPU 4 luồng, `0 MB VRAM`):
+
+| Tiêu chí | v1.1.8 (`BKAI + Moonshine v2 + Kroko`) | **v2.0 (`Telegram TinyASR` Pure Rust)** | Chênh lệch |
+|---|---|---|---|
+| **Tổng dung lượng 6 ngôn ngữ** | `667 MB` (7 thư mục ONNX) | **`246 MB`** *(tải về `211 MB`)* | **Nhẹ hơn 2,7× (-63%)** |
+| **Ngôn ngữ tặng kèm miễn phí** | Không có | **+4 NN (`ES`, `IT`, `PT`, `DE`) + `TinyLID` 78 NN** | **Vượt trội** |
+| **Tự động nhận diện ngôn ngữ nói** | Phải chọn tay từng ngôn ngữ | **`TinyLID` `10/10` (100%) trong `55–74 ms`** | **Tự động hoàn toàn** |
+| **Dấu câu, viết hoa, chữ số (VI)** | Không có (ALL-CAPS, không chấm phẩy) | **Có sẵn tự nhiên** (*"Nghị định 136"*, *"Lê Công Thành"*, dấu `?` `,` `.`) | **Dịch sát nghĩa hơn** |
+| **5 ngoại ngữ (EN/JA/KO/ZH/FR)** | Lỗi từ vựng học thuật, KO hay lặp chữ | **Thắng 5/5** (*Cooper Union, Harvard, RIBA, HQE, Agenda 21, 談笑*, `0` lỗi lặp KO) | **Chuẩn hơn rõ rệt** |
+| **Tốc độ xử lý CPU (540s audio)** | ~20–42× realtime (tùy model) | **`31,6×` realtime** (`540s` trong `17,11s`, nạp `218–365 ms`) | **Nhanh & đồng đều** |
+| **Kích thước bộ cài CPU `.exe`** | `10,08 MB` (lõi `31,9 MB`) | **`5,77 MB`** (lõi **`14,83 MB`**, `0` C++ ONNX) | **Giảm 43%** |
+| **Bản quyền thương mại** | `CC BY-NC 4.0` (BKAI phi thương mại) | **`Apache-2.0` 100%** (tự do học thuật & thương mại) | **Sạch hoàn toàn** |
+
+### 2. Dịch thuật 102 Ngôn ngữ: `Hy-MT3-1.8B Q4_K_M` vs `Q8_0` vs `Hybrid Google Cloud`
+
+Đo trực tiếp trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** trên 8 câu hội thảo 6 ngôn ngữ 2 chiều:
+
+| Tiêu chí | **GPU Vulkan `Q4_K_M`** *(Khuyên dùng)* | **GPU Vulkan `Q8_0`** | **CPU-Universal `Q4_K_M`** *(không card rời)* | **Hybrid Google Cloud** |
 |---|---|---|---|---|
-| **Tổng bộ model 6 ngôn ngữ** | `2,41 GB` *(bỏ trùng 70k)* | **`1,91 GB`** *(giảm `608 MB`)* | **`1,91 GB`** | **`667 MB`** *(nén `.zip`: **`496 MB`**)* |
-| **Chi phí / Internet** | `0đ` · 100% Offline | **`0đ` · 100% Offline** | `0đ` · 100% Offline | ~15–25k/buổi *(tự dự phòng `Hy-MT3` nếu rớt mạng)* |
-| **Tốc độ dịch TB (8 câu 6 NN)** | `1,72s` (`22,6 tok/s`) | **`1,60s` (`25,9 tok/s`, max `41,8 tok/s`)** | **`3,79s`** *(nhanh hơn `Q8_0` `4,74s` 1,25×; `VI→EN` còn **`2,76s`**)* | **`0,15 – 0,31s`** |
-| **VRAM / RAM thực đo** | `3,47 GB` VRAM | **`2,68 GB` VRAM** *(tiết kiệm `798 MB` VRAM!)* | `~1,92 GB` RAM · `0` VRAM | `~270 MB` RAM · `0 MB` model dịch |
-| **Chất lượng thuật ngữ** | **Xuất sắc (9,5/10)** | **Ngang `Q8_0` (9,4/10)** — giữ chuẩn 100% `BCR/FAR/cross-ventilation/dầm công-xôn` | **Giống bản GPU `Q4_K_M` (9,4/10)** | **Tốt (8/10)** — tự nhiên nhưng không ép Glossary sâu bằng Offline |
-
-> **Khám phá quan trọng từ bài đo lượng tử hóa:** Toàn bộ **8 lõi nghe ASR + VAD (`667 MB`) đều đã lượng tử hóa sẵn (`int8` / `.ort quantized`)** — `71%` dung lượng nằm ở file `Hy-MT3`. Khi đổi sang **`Hy-MT3-1.8B-Q4_K_M.gguf` chính hãng Tencent** (`1,29 GB`), bộ 6 ngôn ngữ giảm còn **`1,91 GB`**, tiết kiệm gần **`800 MB` VRAM**, tăng tốc GPU lên **`25,9–41,8 tok/s`** và tăng tốc CPU thuần `VI→EN` từ `3,86s` xuống **`2,76s`** mà giữ nguyên 100% độ chuẩn thuật ngữ!
-
-#### So sánh bản dịch thực tế trên cùng câu Kiến trúc chuyên sâu
-> **Câu gốc:** *"Đồ án điều chỉnh mật độ xây dựng và hệ số sử dụng đất nhằm tối ưu thông gió đối lưu chéo cho công trình."*
-> - **Offline `Hy-MT3-1.8B Q8_0 / Q4_K_M` + Từ điển DAU (`1,3–1,5s · 0đ`):**  
->   *"The design proposal for adjusting the **building coverage ratio** and **Floor Area Ratio** aims to optimize **cross-ventilation** for the facility."* ✅ *(Đúng 100% thuật ngữ Kiến trúc – Quy hoạch quốc tế)*
-> - **Google Cloud Translate v2 (`0,31s`):**  
->   *"The project aims to adjust **building density** and **land use ratio** to optimize **cross-convection ventilation** for the building."* *(Nghĩa phổ thông, chưa chuẩn thuật ngữ chuyên ngành bằng bản Offline)*
-
-### 3. Chọn nhanh cấu hình & gói Model tối ưu theo từng hội trường
-
-| Kịch bản hội trường | Cài bản `.exe` nào? | Gói Model USB (`Dong-goi-Model-6-Ngon-Ngu.ps1`) |
-|---|---|---|
-| **Hội nghị lớn (PC có GPU rời ≥ 4 GB VRAM)** | `DAU-Voice-1.1.8-x64-setup.exe` | `-Profile StandardGPU` (`2,41 GB`, `Q8_0`) hoặc **`-Profile CompactCPU`** (`1,91 GB`, `Q4_K_M` — tiết kiệm `800 MB` VRAM & nhanh hơn) |
-| **Laptop hội trường không card rời + có Wi-Fi** | `DAU-Voice-1.1.8-x64-CPU-setup.exe` | **`-Profile HybridNoMT`** (**`667 MB`** / nén `.zip` **`496 MB`**) + Hybrid Google Cloud (`0,15–0,31s/câu`) |
-| **Laptop không card rời + mất mạng hoàn toàn** | `DAU-Voice-1.1.8-x64-CPU-setup.exe` | **`-Profile CompactCPU`** (`1,91 GB`, `Hy-MT3 Q4_K_M` `~2,8–3,8s/câu`, 1 cặp ngôn ngữ chính) |
-| **Sự kiện thương mại thu phí (`Apache-2.0`)** | GPU hoặc CPU tùy máy | Thêm cờ `-IncludeCommercial70k` và chuyển ASR sang **`Zipformer-70k`** trong **Cài đặt** |
+| **Tổng bộ model 6 NN (v2.0)** | **`1,50 GB`** (`TinyASR` + `Q4_K_M`) | `2,02 GB` (`TinyASR` + `Q8_0`) | **`1,50 GB`** | **`246 MB`** *(tải `211 MB`)* |
+| **Chi phí / Internet** | **`0đ` · 100% Offline** | `0đ` · 100% Offline | `0đ` · 100% Offline | ~15–25k/buổi *(tự dự phòng Offline)* |
+| **Tốc độ dịch TB (8 câu 6 NN)** | **`1,60s` (`25,9 tok/s`, max `41,8 tok/s`)** | `1,72s` (`22,6 tok/s`) | **`3,79s`** (`VI→EN`: **`2,76s`**) | **`0,15 – 0,31s`** |
+| **VRAM / RAM thực đo** | **`2,68 GB` VRAM** *(nhẹ hơn Q8 `798 MB`)* | `3,47 GB` VRAM | `~1,92 GB` RAM · `0` VRAM | `~180 MB` RAM · `0` VRAM |
+| **Chất lượng thuật ngữ** | **9,4 / 10** *(giữ chuẩn 100% BCR/FAR/cross-ventilation)* | **9,5 / 10** | **9,4 / 10** | **8,0 / 10** |
 
 ---
 
-## ⚡ Tối ưu Phần cứng & Hiệu năng (Đo thực tế)
+## ⚡ Tối ưu Phần cứng & Hiệu năng (Đo thực tế v2.0.0)
 
-Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** — Windows 11 x64:
+Kiểm thử thực tế trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050 Ti (4 GB VRAM)** — Windows 11 x64:
 
-| Hạng mục đo đạc | Kết quả thực tế |
+| Hạng mục đo đạc | Kết quả thực tế v2.0.0 |
 |---|---|
-| Khởi động lạnh (Cold start) | **1,1 – 1,3 ms** |
-| RAM ở trạng thái chờ (Idle RSS) | **10,9 – 12,2 MB** |
-| Kích thước lõi & bộ cài bản **GPU Vulkan** | Lõi **75,1 MB** → bộ cài NSIS **14,70 MB** (0 DLL rời) |
-| Kích thước lõi & bộ cài bản **CPU-Universal** | Lõi **31,9 MB** → bộ cài NSIS **10,08 MB** (**0 `vulkan-1.dll`**, 17 DLL gốc Windows) |
-| Nhận giọng nói Tiếng Việt 2-Pass (**BKAI GipFormer 70M**) | Giải mã `279,6s` tọa đàm thực tế trong **`6,55s`** (`RTF = 0,0234x`, nhanh **42,7×** thời gian thực), bắt chuẩn thuật ngữ Việt–Anh (*City Design, Communication, Interdisciplinary, Direction, AI, Room tín dụng*) |
-| Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q8_0`) | **0,69–0,91s chữ đầu · 1,12–2,00s trọn câu** (`15,5–24,4 tok/s`, VRAM `3,1 GB / 4 GB`) |
-| Độ trễ dịch trên bản **CPU-Universal** (không card rời) | **Hybrid Google Cloud: 0,15 – 0,31 giây/câu** (`0 MB` model dịch) · **100% Offline CPU (`Q8_0`): 4,2 – 4,6 giây/câu** (~2,0 GB RAM; dùng `Q4_K_M` ~1,1 GB nhanh hơn ~1,8–2 lần) |
-| Tải đồng thời **100 điện thoại WebSocket** (EN/JA/ZH/VI) | Kết nối trong **96 ms**, phát phụ đề đủ 100 máy trong **552 ms**, đúng **3 lượt dịch** (không nhân 100 lần) |
-| Kiểm thử **2 phòng song song** (Offline VI→EN+FR & Cloud VI→JA+KO) | **0% lẫn phụ đề**, mã PIN chủ tọa chặn `HTTP 403` chính xác |
+| Khởi động lạnh (Cold start) | **~1,1 – 1,5 ms** |
+| RAM ở trạng thái chờ (Idle RSS) | **~11 – 13 MB** |
+| Kích thước lõi & bộ cài **GPU Vulkan** | Lõi **`57,97 MB`** → bộ cài NSIS **`10,40 MB`** (0 DLL rời) |
+| Kích thước lõi & bộ cài **CPU-Universal** | Lõi **`14,83 MB`** → bộ cài NSIS **`5,77 MB`** (**0 `vulkan-1.dll`**, 14 DLL gốc Windows) |
+| Nạp lạnh bộ nghe `TinyASR` / `TinyLID` | `TinyLID`: **`28 ms`** · `TinyASR`: **`218 – 365 ms`** (CPU thuần, 0 VRAM) |
+| Tốc độ nhận giọng `TinyASR` (6 ngôn ngữ) | **`31,6×` thời gian thực** trên 4 luồng CPU (`0%` tải GPU) |
+| Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q4_K_M`) | **`0,6 – 1,6s/câu`** (`25,9 – 41,8 tok/s`, VRAM `2,68 GB`) |
+| Kiểm thử đơn vị (Unit tests) | **`48 / 48` PASS**, **0 cảnh báo biên dịch** |
+| Tải đồng thời **100 điện thoại WebSocket** | Kết nối trong **`96 ms`**, phát phụ đề đủ 100 máy trong **`552 ms`**, đúng **3 lượt dịch** |
 
 ---
 
@@ -234,21 +212,22 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 1. Tải đúng bản cài đặt tại trang [GitHub Releases](https://github.com/niitbeo/dau-voice/releases/latest):
 
 | Phiên bản | File cài đặt | Dung lượng | Dùng cho máy nào? |
-|---|---|---|---|
-| **GPU Vulkan** | **`DAU-Voice-1.1.8-x64-setup.exe`** | ~14,7 MB | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `1,1–2,0s/câu`, hỗ trợ cả `Q8_0` & `Q4_K_M`). |
-| **CPU-Universal** | **`DAU-Voice-1.1.8-x64-CPU-setup.exe`** | ~10,1 MB | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không lỗi thiếu driver; dùng gói `HybridNoMT` `667 MB` hoặc `CompactCPU` `1,91 GB`). |
+|---|---|---:|---|
+| **GPU Vulkan** | **`DAU-Voice-2.0.0-x64-setup.exe`** | **10,40 MB** | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `0,6–1,6s/câu`). |
+| **CPU-Universal** | **`DAU-Voice-2.0.0-x64-CPU-setup.exe`** | **5,77 MB** | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không bao giờ báo thiếu driver). |
 
 2. Chạy bộ cài → `Next` → `Install` (không cần quyền Admin, mất ~5 giây).
-3. **Để chạy 100% Offline:** Chép thư mục `models\` (~2,50 GB gồm 6 ngôn ngữ ở bảng trên; với máy không card rời ưu tiên bản `Hy-MT3-1.8B-Q4_K_M.gguf` ~1,1 GB) vào:
-   ```
-   %USERPROFILE%\.cache\voicerecore\models\
-   ```
-4. **Hoặc chạy Hybrid / Google Cloud (Khuyến nghị cho laptop hội trường không card rời):** Mở ứng dụng **DAU Voice** → bấm **Cài đặt** → dán **Google Cloud API Key** (đã bật *Cloud Translation API* — giữ nhận giọng nói Offline CPU `0đ` và dịch siêu nhanh `0,17–0,27s/câu` không cần tải 1,8 GB model dịch) → bấm **Lưu khóa**.
+3. Chạy 1 lần file **`Mo-Cong-QR-Firewall.bat`** (quyền Admin) để Windows Firewall mở cổng `18888` cho điện thoại quét QR trong mạng Wi-Fi LAN.
+4. **Nạp Model AI chỉ trong 1 cú bấm (không cần USB nếu máy có mạng):**
+   - Mở **DAU Voice** → bấm nút **Kho Model** trên thanh tiêu đề.
+   - *(Chống đầy ổ C)* Nhập thư mục mới như `D:\DAU-Voice-Models` → bấm **Đổi thư mục**.
+   - Bấm **Tải trọn bộ 6 NN** (`211 MB`) → tải thêm **`Hy-MT3 Q4_K_M`** (`1,26 GB`) nếu chạy 100% Offline, hoặc dán **Google Cloud API Key** trong tab **Cài đặt chung** nếu dùng chế độ Hybrid.
+5. **Hoặc cài qua USB cho máy hội trường không có Internet:** Chạy `dist\Dong-goi-Model-6-Ngon-Ngu.ps1 -Profile CompactCPU -CreateArchive` (`1,50 GB`) rồi nháy đúp `Cai-Model-Vao-May-Moi.bat` trên máy mới.
 
 ### Cách 2: Biên dịch từ mã nguồn
 
 #### Yêu cầu môi trường
-- [Rust](https://rustup.rs/) (stable toolchain)
+- [Rust](https://rustup.rs/) (stable toolchain ≥ 1.85, hỗ trợ `edition = "2024"` cho `crates/tinyasr`)
 - **Windows:** Visual Studio 2022 Build Tools (C++ workload + CMake + Ninja), `libclang`, và (tùy chọn) [Vulkan SDK](https://vulkan.lunarg.com/) để tăng tốc GPU.
 - **Đóng gói Desktop Tauri v2:** [Node.js 18+](https://nodejs.org/).
 
@@ -256,11 +235,13 @@ Kết quả kiểm thử thực tế trên máy cấu hình **Intel i7-10700K ·
 ```powershell
 # Windows x64 — Tăng tốc GPU Vulkan (NVIDIA / AMD / Intel)
 $env:LLAMA_STATIC_CRT = "1"
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
 cargo build --release --features windows-vulkan
 .\target\release\auravoice-rs.exe --port 18888
 
-# Windows x64 — CPU thuần (không cần GPU rời)
+# Windows x64 — CPU thuần (không cần GPU rời, 0 vulkan-1.dll)
 $env:LLAMA_STATIC_CRT = "1"
+$env:RUSTFLAGS = "-C target-feature=+crt-static"
 cargo build --release
 .\target\release\auravoice-rs.exe --port 18888
 ```
@@ -271,9 +252,9 @@ cargo build --release
 ./target/release/auravoice-rs --port 18888
 ```
 
-#### Chạy bộ Unit Test (44 tests)
+#### Chạy bộ Unit Test (48 tests)
 ```powershell
-cargo test --release --features windows-vulkan
+cargo test --release
 ```
 
 #### Đóng gói Bộ cài Desktop Windows (Tauri v2 NSIS `.exe`)
@@ -283,10 +264,9 @@ cd desktop-tauri
 npm install
 npx tauri build --bundles nsis
 ```
-File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_1.1.8_x64-setup.exe`.
+File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_2.0.0_x64-setup.exe`.
 
 ### Chia sẻ ra Internet cho các phòng khác (Cloudflare Tunnel)
-Để laptop ở các hội trường khác hoặc điện thoại 4G truy cập được Server trung tâm mà không cần mở port modem:
 ```powershell
 cloudflared tunnel --url http://127.0.0.1:18888
 ```
@@ -298,36 +278,41 @@ Truy cập link `https://<domain>/rooms` để tạo phòng riêng cho từng h�
 
 ```text
 DAU-Voice/
+├── crates/
+│   └── tinyasr/           # Lõi nhận diện giọng nói 100% Pure Rust (Telegram TinyASR + TinyLID + Silero VAD · Apache-2.0)
 ├── src/
 │   ├── main.rs            # Điểm khởi chạy Axum server & CLI flags (--port, --host, --admin-token)
-│   ├── room.rs            # SharedCore (GPU/Cloud dùng chung) & RoomManager (Đa phòng + PIN + Reaper)
-│   ├── server.rs          # HTTP API, WebSocket (/ws/studio, /ws/audience, /ws/audio), QR & Export
-│   ├── asr.rs             # Bộ nghe ngoại tuyến sherpa-onnx (BKAI-GipFormer 70M, Zipformer-30M/70k + Hotwords, Moonshine v2, Kroko)
-│   ├── mt_local.rs        # Bộ dịch ngoại tuyến llama.cpp (Hy-MT3-1.8B Vulkan/Metal/CPU + CJK Echo & Loop Guard)
+│   ├── config.rs          # Cấu hình ngôn ngữ, StorageConfig (đổi ổ D:/E:), phát hiện model & dung lượng đĩa
+│   ├── model_manager.rs   # Kho Model AI tải 1-Click từ Hugging Face (streaming + gzip + atomic .part + di chuyển ổ)
+│   ├── room.rs            # SharedCore (GPU/TinyAsrPool/ModelManager dùng chung) & RoomManager (Đa phòng + PIN)
+│   ├── server.rs          # HTTP API (/api/models/*, /api/rooms/*), WebSocket, QR & Export MD/SRT/CSV
+│   ├── asr.rs             # TinyAsrPool, preflight, luồng nghe live, hotwords & 78-lang Auto-LID switching
+│   ├── mt_local.rs        # Bộ dịch ngoại tuyến llama.cpp (Hy-MT3-1.8B Vulkan/Metal/CPU + Q4/Q8 hot-swap)
 │   ├── mt_cloud.rs        # Bộ dịch Google Cloud Translate v2 (HTTP/2 pool + auto retry + failover offline)
 │   ├── google_stt.rs      # Nhận diện giọng nói Google Cloud STT (gRPC Streaming + REST fallback)
 │   ├── refiner.rs         # Lọc nói lắp, chuẩn hóa học thuật Pass-2 & bộ nhớ từ vựng phiên họp
 │   ├── stabilizer.rs      # Anti-Dangling Clause Committer & Local Agreement Stabilizer
 │   ├── audio.rs           # Thu âm WASAPI Loopback / CoreAudio & bộ lấy mẫu 16 kHz liên tục
-│   ├── ui.rs              # Giao diện Studio chính (nhúng AudioWorkletNode + Multi-Room + PIN)
+│   ├── ui.rs              # Giao diện Studio chính (Kho Model AI + Auto-LID + AudioWorkletNode + Multi-Room)
 │   ├── rooms.html         # Sảnh Quản lý Phiên dịch Đa phòng (/rooms)
 │   ├── overlay.html       # Màn hình Chiếu LED / TV 4 bố cục (/overlay)
 │   └── audience.html      # Giao diện Khán giả Di động tối ưu 100+ kết nối (/audience)
-├── desktop-tauri/         # Ứng dụng Desktop Tauri v2 (Windows Job Object + CSPRNG token + đóng gói NSIS .exe)
+├── desktop-tauri/         # Ứng dụng Desktop Tauri v2 (System Tray + bảo vệ phòng đang chạy + Job Object + NSIS)
+├── dist/                  # Script đóng gói USB (v2.0), Mo-Cong-QR-Firewall.bat & Hướng dẫn cài đặt
 ├── docs/screenshots/      # Ảnh chụp giao diện thực tế
-└── NOTICE.md              # Ghi công tác giả & bản quyền các model AI (BKAI CC BY-NC 4.0, Apache-2.0, MIT)
+└── NOTICE.md              # Ghi công tác giả & bản quyền mã nguồn mở (Apache-2.0 / MIT)
 ```
 
 ---
 
 ## 🔒 Bảo mật & Riêng tư
 
-- **Khóa điều hành từ xa mặc định (`Admin Token` CSPRNG):** Cả bản Desktop Tauri v2 lẫn lõi CLI tự sinh mã quản trị ngẫu nhiên 32 ký tự hex ở mỗi lần khởi chạy (lưu phiên bằng cookie `HttpOnly; SameSite=Lax`, tự xóa khỏi thanh địa chỉ). Mọi điện thoại khán giả trên Wi-Fi hội trường hay khách từ Cloudflare Tunnel đều chỉ xem được `/audience` (bị chặn `HTTP 403` nếu truy cập `/`, `/rooms`, `/api/*`, kể cả khi đi qua `cloudflared` loopback có header `cf-connecting-ip` / `x-forwarded-for`).
-- **Bảo vệ đa tầng:** Kiểm tra `Same-Origin` bắt buộc cho mọi lệnh `POST`, chống dò mã PIN chủ tọa (khóa 60 giây sau 5 lần nhập sai — `HTTP 429`), chống XSS & CSV Formula Injection, và tự dọn sạch lõi AI nền qua Windows Job Object (`KILL_ON_JOB_CLOSE`) kể cả khi ứng dụng bị tắt cưỡng bức.
-- Toàn bộ khóa API (nếu dùng chế độ Cloud) chỉ được lưu cục bộ ngoài thư mục mã nguồn tại `~/.cache/voicerecore/cloud_config.json`, **không bao giờ** đưa vào Git. Xem thêm [NOTICE.md](NOTICE.md) về bản quyền model (`BKAI-GipFormer` theo `CC BY-NC 4.0`).
+- **Khóa điều hành từ xa mặc định (`Admin Token` CSPRNG):** Cả bản Desktop Tauri v2 lẫn lõi CLI tự sinh mã quản trị ngẫu nhiên 32 ký tự hex ở mỗi lần khởi chạy (lưu phiên bằng cookie `HttpOnly; SameSite=Lax`, tự xóa khỏi thanh địa chỉ). Điện thoại khán giả trên Wi-Fi hội trường hay khách từ Cloudflare Tunnel chỉ xem được `/audience` (bị chặn `HTTP 403` nếu truy cập `/`, `/rooms`, `/api/*`).
+- **Kho Model an toàn tuyệt đối:** Chỉ tải từ danh sách URL Hugging Face cố định đã kiểm duyệt (`MODEL_CATALOG`, không nhận URL tùy ý chống SSRF); chặn đường dẫn mạng UNC (`\\...`), traversal (`..`) và thư mục hệ thống Windows (`C:\Windows`, `C:\Program Files`) khi đổi ổ lưu.
+- **Bảo vệ đa tầng:** Kiểm tra `Same-Origin`, chống dò mã PIN chủ tọa (`HTTP 429`), chống XSS & CSV Formula Injection, và tự dọn sạch lõi AI nền qua Windows Job Object (`KILL_ON_JOB_CLOSE`). Xem thêm [NOTICE.md](NOTICE.md).
 
 ---
 
 <div align="center">
-  Phát triển cho <b>Đại học Kiến trúc Đà Nẵng (DAU)</b> · Xây dựng trên nền Rust, Tauri v2, sherpa-onnx & llama.cpp
+  Phát triển cho <b>Đại học Kiến trúc Đà Nẵng (DAU)</b> · Xây dựng trên nền 100% Pure Rust, Telegram TinyASR, Tauri v2 & llama.cpp
 </div>

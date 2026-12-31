@@ -1,21 +1,16 @@
-# Third-Party Models, Libraries & License Notice — DAU Voice
+# Third-Party Models, Libraries & License Notice — DAU Voice v2.0
 
-DAU Voice (developed for Da Nang University of Architecture — DAU) integrates the following open-source libraries and pre-trained AI model weights. Please review each model's license before commercial redistribution.
+DAU Voice (developed for Da Nang University of Architecture — DAU) integrates the following open-source libraries and pre-trained AI model weights, all under permissive open-source licenses suitable for institutional and commercial use.
 
-## 1. Vietnamese ASR — BKAI-GipFormer 70M (Optional Priority Pass-2 Model)
-- **Authors / Origin:** BKAI Research, Hanoi University of Science and Technology (HUST) — [bkai-research/bkai-gipformer-rs](https://github.com/bkai-research/bkai-gipformer-rs) · Weights: [bkai-foundation-models/bkai-gipformer-rs](https://huggingface.co/bkai-foundation-models/bkai-gipformer-rs)
-- **Base model:** GipFormer 1.5 (`g-group-ai-lab/gipformer1.5-68M-rnnt`)
-- **License:** **CC BY-NC 4.0 (Attribution-NonCommercial 4.0 International)** — Permitted for non-commercial academic, educational, research, and university conference use at Da Nang University of Architecture (DAU). **Do NOT bundle or enable for commercial paid products**; switch to `zipformer-vi-70k-2pass` (Apache-2.0) for commercial deployments.
-- **Citation:** Nguyen Quang Duc, Le Hai Son, Nguyen Duc Nhan, Nguyen Dich Nhat Minh, Nguyen Binh An, Le Thanh Huong, Dinh Viet Sang, *"Towards Comprehensive Vietnamese Retrieval-Augmented Generation and Large Language Models"*, arXiv:2403.01616 (2024).
+## 1. Offline Speech Recognition & Auto Language Identification — Telegram TinyASR
+- **Authors / Origin:** Telegram / [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) · Model Weights: [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)
+- **Components:** Pure Rust INT4 Zipformer ASR engine (`crates/tinyasr`), `tinylid` 78-language spoken language identification, `tinypar` paragraphing, and Silero VAD (`silero_vad.onnx`).
+- **License:** **Apache-2.0** (see `crates/tinyasr/LICENSE`).
 
-## 2. Offline ASR Models (sherpa-onnx / k2-fsa)
-- **Runtime:** [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0)
-- **Models:** Zipformer-VI 30M / 68M 70,000h, Moonshine v2 (EN/JA/ZH/KO), Zipformer-FR (Kroko), Silero VAD v5 — distributed under their respective upstream open licenses (Apache-2.0 / MIT).
-
-## 3. Offline Neural Machine Translation
+## 2. Offline Neural Machine Translation
 - **Runtime:** [ggerganov/llama.cpp](https://github.com/ggerganov/llama.cpp) & `llama-cpp-2` (MIT)
-- **Models:** Tencent Hy-MT3-1.8B / GemmaX2-28-2B (distributed separately by users under their respective upstream model licenses).
+- **Models:** Tencent [Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (`Q4_K_M` / `Q8_0`, Apache-2.0) and optional GemmaX2-28-2B (distributed separately via 1-click download or USB pack under their respective upstream model licenses).
 
-## 4. Desktop & Web Frameworks
-- **Rust Core:** Tokio, Axum, CPAL, Rustls (MIT / Apache-2.0)
+## 3. Desktop & Web Frameworks
+- **Rust Core:** Tokio, Axum, CPAL, Reqwest, Rustls, Flate2 (MIT / Apache-2.0)
 - **Desktop Wrapper:** Tauri v2 (MIT / Apache-2.0)

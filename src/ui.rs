@@ -1024,7 +1024,7 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
   .modal-backdrop.open { display: flex; }
   .modal-box {
     width: 100%;
-    max-width: 560px;
+    max-width: 650px;
     max-height: 88vh;
     overflow-y: auto;
     background: var(--surface);
@@ -1032,6 +1032,131 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
     border-radius: 16px;
     padding: 20px 22px;
     box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  }
+  .modal-tabs {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    border-radius: 11px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .modal-tab {
+    flex: 1;
+    height: 34px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: background .15s, color .15s;
+  }
+  .modal-tab.active { background: var(--accent); color: #fff; }
+  .modal-pane.hidden { display: none; }
+  .missing-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 13px 16px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(16, 185, 129, 0.1));
+    border: 1px solid rgba(99, 102, 241, 0.35);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .missing-banner.show { display: flex; }
+  .mm-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+  }
+  .mm-pack {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 13px 14px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(99, 102, 241, 0.14), rgba(5, 150, 105, 0.12));
+    border: 1px solid rgba(99, 102, 241, 0.32);
+    margin-bottom: 12px;
+  }
+  .mm-list { display: flex; flex-direction: column; gap: 8px; }
+  .mm-row {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .mm-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .mm-info { min-width: 0; flex: 1; }
+  .mm-title { font-size: 13px; font-weight: 700; color: var(--text); }
+  .mm-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.38; }
+  .mm-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .mm-pill {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(5, 150, 105, 0.13);
+    color: var(--emerald);
+    border: 1px solid rgba(5, 150, 105, 0.25);
+    white-space: nowrap;
+  }
+  .mm-pill.missing {
+    background: var(--surface);
+    color: var(--muted);
+    border-color: var(--border);
+  }
+  .mm-bar-wrap {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .mm-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #6366f1, #10b981);
+    transition: width .2s ease;
+  }
+  .mm-prog-txt { font-size: 11px; color: var(--accent); font-weight: 600; }
+  .mm-quant-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .mm-quant-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .mm-quant-btn.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
   }
   .modal-head {
     display: flex;
@@ -1160,7 +1285,11 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
       <span>Thuật ngữ</span>
       <span id="nav-term-count" class="nav-badge empty">0</span>
     </button>
-    <button class="nav-btn" onclick="openModal('settings-modal')">
+    <button class="nav-btn" onclick="openSettingsTab('models')">
+      <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+      <span>Kho Model</span>
+    </button>
+    <button class="nav-btn" onclick="openSettingsTab('general')">
       <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
       <span>Cài đặt</span>
     </button>
@@ -1267,6 +1396,17 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
 
   <!-- CENTER LIVE VOICE SPOTLIGHT + TRANSCRIPT -->
   <section class="workspace">
+    <div id="missing-models-banner" class="missing-banner">
+      <div>
+        <strong>Chưa tải gói nghe Offline TinyASR (211 MB)</strong><br />
+        <span style="color:var(--text-2);font-size:12px;">Bấm 1 nút để tải trọn bộ 6 ngôn ngữ (Việt, Anh, Trung, Nhật, Hàn, Pháp + Tự nhận diện 78 ngôn ngữ) hoặc đổi ổ lưu sang D:\.</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-primary" style="width:auto;margin-top:0;height:34px;font-size:12.5px;padding:0 13px;" onclick="downloadModelIds(['pack-6-langs'], true)">Tải trọn bộ 6 ngôn ngữ (211 MB)</button>
+        <button class="btn btn-ghost" style="height:34px;" onclick="openSettingsTab('models')">Mở Kho Model AI</button>
+      </div>
+    </div>
+
     <div id="spotlight" class="spotlight">
       <div>
         <div class="spot-head">
@@ -1430,20 +1570,17 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
       </button>
     </div>
 
+    <div class="modal-tabs" role="tablist">
+      <button id="stab-general" class="modal-tab active" onclick="switchSettingsTab('general')">Cài đặt chung</button>
+      <button id="stab-models" class="modal-tab" onclick="switchSettingsTab('models')">Kho Model AI &amp; Ổ lưu</button>
+    </div>
+
+    <div id="spane-general" class="modal-pane">
     <label for="sel-asr" style="margin-top:0;">Chế độ nhận dạng giọng nói</label>
     <select id="sel-asr">
-      <option value="zipformer-vi">Tiếng Việt 2-Pass: BKAI GipFormer 70M (Đa miền & Việt-Anh · CC BY-NC 4.0 — 0đ)</option>
-      <option value="zipformer-vi-70k-2pass">Tiếng Việt 2-Pass: Zipformer-70k (Thương mại Apache-2.0 — 0đ)</option>
-      <option value="zipformer-vi-30m">Tiếng Việt 30M Streaming (Siêu nhẹ — 0đ)</option>
-      <option value="whisper-turbo">Ngoại tuyến 99 ngôn ngữ (Whisper — 0đ)</option>
-      <option value="zipformer-multi">Ngoại tuyến 8 ngôn ngữ (0đ)</option>
-      <option value="moonshine-en">Ngoại tuyến Tiếng Anh (Moonshine Base — 0đ)</option>
-      <option value="moonshine-zh">Ngoại tuyến Tiếng Trung (Moonshine Base — 0đ)</option>
-      <option value="zipformer-fr">Ngoại tuyến Tiếng Pháp Streaming (Zipformer — 0đ)</option>
-      <option value="moonshine-ja">Ngoại tuyến Tiếng Nhật (Moonshine Base — 0đ)</option>
-      <option value="moonshine-ko">Ngoại tuyến Tiếng Hàn (Moonshine Tiny — 0đ)</option>
-      <option value="google-cloud-stt">Trực tuyến nhanh (Google — Có phí API)</option>
-      <option value="soniox-cloud">Trực tuyến đa ngôn ngữ (Soniox — Có phí API)</option>
+      <option value="tinyasr">Ngoại tuyến 0đ • TinyASR Rust (6 NN chính + Tự nhận diện 78 NN • Apache-2.0)</option>
+      <option value="google-cloud-stt">Trực tuyến nhanh (Google Cloud STT — Có phí API)</option>
+      <option value="soniox-cloud">Trực tuyến đa ngôn ngữ (Soniox Cloud — Có phí API)</option>
     </select>
 
     <label for="sel-mt">Chế độ dịch</label>
@@ -1509,6 +1646,51 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
           <div class="sys-cell">Bộ xử lý AI<strong id="m-metal">...</strong></div>
         </div>
       </details>
+    </div>
+    </div>
+
+    <div id="spane-models" class="modal-pane hidden">
+      <div class="mm-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13px;">Thư mục lưu Model AI (chống đầy ổ C)</strong>
+          <span id="mm-free-gb" class="mm-pill">Còn trống ... GB</span>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:8px;">
+          <input id="inp-models-dir" placeholder="VD: D:\DAU-Voice-Models" />
+          <button id="btn-save-dir" class="btn btn-ghost" style="height:40px;white-space:nowrap;" onclick="saveModelsStorageDir()">Đổi thư mục</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:7px;margin-top:8px;cursor:pointer;font-size:12px;">
+          <input id="chk-move-models" type="checkbox" checked style="width:15px;height:15px;accent-color:var(--accent);" />
+          <span>Tự động di chuyển các model đã tải sang thư mục mới</span>
+        </label>
+        <div id="mm-dir-msg" style="font-size:11.5px;color:var(--muted);margin-top:5px;"></div>
+      </div>
+
+      <div class="mm-pack">
+        <div>
+          <strong style="font-size:13.5px;">Gói Nghe 6 ngôn ngữ chính (TinyASR Rust)</strong>
+          <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">Việt, Anh (+ES/IT/PT), Trung, Nhật, Hàn, Pháp (+DE) + Tự nhận diện 78 NN · Chỉ 211 MB</div>
+        </div>
+        <button id="btn-dl-pack6" class="btn btn-primary" style="width:auto;margin-top:0;height:36px;font-size:12.5px;padding:0 14px;" onclick="downloadModelIds(['pack-6-langs'], false)">Tải trọn bộ 6 NN</button>
+      </div>
+
+      <div class="mm-box">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13px;">Ưu tiên bản dịch Offline (Hy-MT3 1.8B)</strong>
+          <span id="mm-mt-active" style="font-size:11.5px;color:var(--emerald);font-weight:600;">...</span>
+        </div>
+        <div class="mm-quant-row">
+          <button class="mm-quant-btn" data-q="auto" onclick="setMtQuantPrefer('auto')">Tự động</button>
+          <button class="mm-quant-btn" data-q="q4" onclick="setMtQuantPrefer('q4')">Gọn nhẹ Q4_K_M (1,26 GB)</button>
+          <button class="mm-quant-btn" data-q="q8" onclick="setMtQuantPrefer('q8')">Chuẩn gốc Q8_0 (1,82 GB)</button>
+        </div>
+      </div>
+
+      <div class="sec-title">1. Bộ nghe giọng nói Offline (Telegram TinyASR · Apache-2.0)</div>
+      <div id="mm-list-asr" class="mm-list"></div>
+
+      <div class="sec-title" style="margin-top:14px;">2. Bộ dịch thuật 102 ngôn ngữ Offline (Tencent Hy-MT3)</div>
+      <div id="mm-list-mt" class="mm-list"></div>
     </div>
 
     <div class="modal-foot">
@@ -1794,10 +1976,162 @@ function setHistFilter(f) {
 }
 
 function openModal(id) { document.getElementById(id).classList.add('open'); }
-function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+  if (id === 'settings-modal') stopModelPoll();
+}
+function switchSettingsTab(tab) {
+  const isModels = tab === 'models';
+  const tg = document.getElementById('stab-general');
+  const tm = document.getElementById('stab-models');
+  const pg = document.getElementById('spane-general');
+  const pm = document.getElementById('spane-models');
+  if (tg) tg.classList.toggle('active', !isModels);
+  if (tm) tm.classList.toggle('active', isModels);
+  if (pg) pg.classList.toggle('hidden', isModels);
+  if (pm) pm.classList.toggle('hidden', !isModels);
+  if (isModels) refreshModelsStatus();
+  else stopModelPoll();
+}
+function openSettingsTab(tab) {
+  openModal('settings-modal');
+  switchSettingsTab(tab || 'general');
+}
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeAllCustomSelects(null); closeModal('terms-modal'); closeModal('settings-modal'); }
 });
+
+let modelPollTimer = null;
+function stopModelPoll() {
+  if (modelPollTimer) { clearInterval(modelPollTimer); modelPollTimer = null; }
+}
+function renderModelRow(it) {
+  const p = it.progress;
+  const active = p && (p.state === 'queued' || p.state === 'downloading' || p.state === 'extracting');
+  const pill = it.installed
+    ? `<span class="mm-pill">Đã tải · ${it.actual_mb} MB</span>`
+    : `<span class="mm-pill missing">${it.download_mb} MB</span>`;
+  let actionBtn = '';
+  if (active) {
+    actionBtn = `<button class="btn btn-ghost" style="height:30px;font-size:11.5px;" disabled>${Math.round(p.percent || 0)}%</button>`;
+  } else if (it.installed) {
+    actionBtn = `<button class="btn btn-ghost" style="height:30px;font-size:11.5px;color:var(--danger);" onclick="deleteModelId('${esc(it.id)}')">Xóa</button>`;
+  } else {
+    actionBtn = `<button class="btn btn-ghost" style="height:30px;font-size:11.5px;color:var(--accent);border-color:rgba(99,102,241,0.35);" onclick="downloadModelIds(['${esc(it.id)}'], false)">Tải về</button>`;
+  }
+  const progHtml = active || (p && p.state === 'error')
+    ? `<div class="mm-bar-wrap"><div class="mm-bar-fill" style="width:${Math.max(2, Math.min(100, Number(p.percent || 0)))}%"></div></div>
+       <div class="mm-prog-txt" style="${p.state === 'error' ? 'color:var(--danger);' : ''}">${esc(p.message || '')}</div>`
+    : '';
+  return `<div class="mm-row">
+    <div class="mm-row-top">
+      <div class="mm-info">
+        <div class="mm-title">${esc(it.title_vi)}</div>
+        <div class="mm-sub">${esc(it.subtitle_vi)}</div>
+      </div>
+      <div class="mm-actions">${pill}${actionBtn}</div>
+    </div>
+    ${progHtml}
+  </div>`;
+}
+async function refreshModelsStatus() {
+  try {
+    const r = await fetch('/api/models/status').then(x => x.json());
+    if (!r.ok) return;
+    const freeEl = document.getElementById('mm-free-gb');
+    if (freeEl) freeEl.textContent = `Còn trống ${Number(r.disk_free_gb || 0).toFixed(1)} GB`;
+    const dirInp = document.getElementById('inp-models-dir');
+    if (dirInp && document.activeElement !== dirInp) dirInp.value = r.models_root || '';
+    const mtAct = document.getElementById('mm-mt-active');
+    if (mtAct) mtAct.textContent = r.metal_mt_model || 'Chưa tải model dịch';
+    const mMetal = document.getElementById('m-metal');
+    if (mMetal) mMetal.textContent = r.metal_mt_model || 'Chưa cài';
+    const pref = String(r.mt_quant_prefer || 'auto').toLowerCase();
+    document.querySelectorAll('.mm-quant-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.q === pref);
+    });
+    const items = r.items || [];
+    const asrEl = document.getElementById('mm-list-asr');
+    const mtEl = document.getElementById('mm-list-mt');
+    if (asrEl) asrEl.innerHTML = items.filter(x => x.group === 'asr').map(renderModelRow).join('');
+    if (mtEl) mtEl.innerHTML = items.filter(x => x.group === 'mt').map(renderModelRow).join('');
+
+    const all6Done = items.filter(x => x.required_for_core6).every(x => x.installed);
+    const packBtn = document.getElementById('btn-dl-pack6');
+    if (packBtn) {
+      packBtn.textContent = all6Done ? 'Đã cài đủ 6 ngôn ngữ' : (r.any_downloading ? 'Đang tải...' : 'Tải trọn bộ 6 NN');
+      packBtn.disabled = all6Done || !!r.any_downloading;
+    }
+    const banner = document.getElementById('missing-models-banner');
+    if (banner) banner.classList.toggle('show', !r.has_any_tinyasr);
+
+    if (r.any_downloading) {
+      if (!modelPollTimer) modelPollTimer = setInterval(refreshModelsStatus, 800);
+    } else {
+      stopModelPoll();
+    }
+  } catch (_) {}
+}
+async function downloadModelIds(ids, openTab) {
+  if (openTab) openSettingsTab('models');
+  const r = await fetch('/api/models/download', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }).then(x => x.json());
+  if (!r.ok) {
+    alert(r.error || 'Không thể bắt đầu tải model.');
+    return;
+  }
+  await refreshModelsStatus();
+  if (!modelPollTimer) modelPollTimer = setInterval(refreshModelsStatus, 800);
+}
+async function deleteModelId(id) {
+  if (!confirm('Xóa file model này để giải phóng ổ đĩa? Bạn luôn có thể tải lại 1-click sau này.')) return;
+  const r = await fetch('/api/models/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id }),
+  }).then(x => x.json());
+  if (!r.ok) alert(r.error || 'Không thể xóa model.');
+  await refreshModelsStatus();
+}
+async function saveModelsStorageDir() {
+  const dir = (document.getElementById('inp-models-dir').value || '').trim();
+  const moveExisting = !!document.getElementById('chk-move-models').checked;
+  const msg = document.getElementById('mm-dir-msg');
+  const btn = document.getElementById('btn-save-dir');
+  if (!dir) return;
+  if (btn) btn.disabled = true;
+  if (msg) msg.textContent = moveExisting ? 'Đang kiểm tra ổ đĩa & di chuyển model...' : 'Đang kiểm tra thư mục mới...';
+  try {
+    const r = await fetch('/api/models/storage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ models_dir: dir, move_existing: moveExisting }),
+    }).then(x => x.json());
+    if (!r.ok) {
+      if (msg) { msg.style.color = 'var(--danger)'; msg.textContent = r.error || 'Không đổi được thư mục.'; }
+    } else {
+      if (msg) {
+        msg.style.color = 'var(--emerald)';
+        msg.textContent = `Đã chuyển sang ${r.models_root} (đã di chuyển ${r.moved_files || 0} file).`;
+      }
+      await refreshModelsStatus();
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+async function setMtQuantPrefer(prefer) {
+  const r = await fetch('/api/models/mt-quant', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prefer }),
+  }).then(x => x.json());
+  if (!r.ok) alert(r.error || 'Không chuyển được bản lượng tử hóa.');
+  await refreshModelsStatus();
+}
 
 function langName(code) {
   if (code === 'auto') return 'Tự nhận diện';
@@ -2319,7 +2653,9 @@ async function init() {
   document.getElementById('m-cold').textContent = `${health.cold_start_ms} ms`;
   document.getElementById('m-bin').textContent = `${health.binary_size_mb} MB`;
   document.getElementById('m-rss').textContent = `${Math.round(health.rss_mb)} MB`;
-  document.getElementById('m-metal').textContent = health.metal_mt_loaded ? 'Sẵn sàng' : 'Chờ kích hoạt';
+  document.getElementById('m-metal').textContent = health.metal_mt_model || (health.metal_mt_loaded ? 'Sẵn sàng' : 'Chưa cài');
+  const missBanner = document.getElementById('missing-models-banner');
+  if (missBanner) missBanner.classList.toggle('show', health.has_any_tinyasr === false);
 
   document.getElementById('qr-url').href = health.audience_url;
   renderAudienceStats(health.audience_total || 0);
@@ -2352,7 +2688,7 @@ async function init() {
 
   const selSrc = document.getElementById('sel-src');
   const selTgt = document.getElementById('sel-tgt');
-  selSrc.innerHTML = `<option value="auto">Tự nhận diện</option>` + langList.map(l =>
+  selSrc.innerHTML = `<option value="auto">Tự động nhận diện (Đa ngôn ngữ)</option>` + langList.map(l =>
     `<option value="${l.code}">${esc(l.label_vi)}</option>`).join('');
   selTgt.innerHTML = langList.map(l =>
     `<option value="${l.code}">${esc(l.label_vi)}</option>`).join('');
@@ -2360,7 +2696,9 @@ async function init() {
   if (health.settings) {
     selSrc.value = health.settings.source_lang || 'vie_Latn';
     selTgt.value = health.settings.target_lang || 'eng_Latn';
-    document.getElementById('sel-asr').value = health.settings.asr_model || 'zipformer-vi';
+    const rawAsr = health.settings.asr_model || 'tinyasr';
+    document.getElementById('sel-asr').value =
+      (rawAsr === 'google-cloud-stt' || rawAsr === 'soniox-cloud') ? rawAsr : 'tinyasr';
     document.getElementById('sel-mt').value = health.settings.mt_mode || 'offline-metal';
     document.getElementById('chk-p2').checked = health.settings.pass2_scientific !== false;
     document.getElementById('chk-led').checked = health.settings.refine_update_led !== false;
@@ -3053,6 +3391,12 @@ function connectWS() {
     }
     if (msg.type === 'rms') {
       updateVoiceWave(msg.level ?? msg.rms ?? 0);
+    } else if (msg.type === 'asr_lang_detected') {
+      const detName = langName(msg.lang || '');
+      const pct = Math.round(Number(msg.confidence || 1) * 100);
+      document.getElementById('cap-status').textContent = `Tự nhận diện: ${detName} (${pct}%)`;
+      const tgtName = langName(document.getElementById('sel-tgt').value);
+      document.getElementById('spot-pair').textContent = `Tự nhận diện (${detName}) → ${tgtName}`;
     } else if (msg.type === 'audience_stats') {
       renderAudienceStats(msg.total || 0, msg.counts || {});
     } else if (msg.type === 'usage' && msg.usage) {

@@ -1,6 +1,10 @@
 use crate::asr::benchmark_wav_asr;
 use crate::audio::list_input_devices;
-use crate::config::{current_binary_size_mb, current_rss_mb, is_valid_lang_code, LANGUAGES};
+use crate::config::{
+    current_binary_size_mb, current_rss_mb, disk_free_gb, is_valid_lang_code, StorageConfig,
+    LANGUAGES,
+};
+use crate::model_manager::change_models_storage_dir;
 use crate::refiner::list_academic_domains;
 use crate::room::{AppState, RoomManager};
 use crate::ui::{AUDIENCE_HTML, OVERLAY_HTML, ROOMS_HTML, STUDIO_HTML};
@@ -556,6 +560,11 @@ pub fn build_router(manager: Arc<RoomManager>) -> Router {
         .route("/api/export", get(api_export))
         .route("/api/pass2/gemini_key", post(api_set_gemini_key))
         .route("/api/cloud/google_key", post(api_set_google_key))
+        .route("/api/models/status", get(api_models_status))
+        .route("/api/models/download", post(api_models_download))
+        .route("/api/models/delete", post(api_models_delete))
+        .route("/api/models/storage", post(api_models_storage))
+        .route("/api/models/mt-quant", post(api_models_mt_quant))
         .route("/api/demo_scientific", post(api_demo_scientific))
         .route("/ws/studio", get(ws_studio))
         .route("/ws/audio", get(ws_browser_audio))
@@ -606,7 +615,11 @@ async fn api_list_rooms(State(manager): State<Arc<RoomManager>>) -> impl IntoRes
         "total_audience": total_audience,
         "active_rooms": active_rooms,
         "rss_mb": current_rss_mb(),
-        "metal_mt_model": manager.core.metal_mt.as_ref().map(|m| m.label()).unwrap_or("Không có"),
+        "metal_mt_model": manager
+            .core
+            .current_metal_mt()
+            .map(|m| m.label().to_string())
+            .unwrap_or_else(|| "Không có".to_string()),
         "has_google_key": manager.core.cloud_mt.has_google_key(),
         "admin_token": manager.core.admin_token.as_deref().unwrap_or(""),
     }))
@@ -765,9 +778,11 @@ async fn api_health(
     let all_rooms = manager.list_rooms().await;
     let active_rooms_total = all_rooms.iter().filter(|r| r.running).count();
     let rooms_total = all_rooms.len();
+    let models = manager.core.models_snapshot();
+    let metal_mt = manager.core.current_metal_mt();
     Json(serde_json::json!({
         "ok": true,
-        "app": "DAU Voice (100% Pure Rust • Multi-Room Vulkan GPU Conference AI)",
+        "app": "DAU Voice v2.0 (100% Pure Rust • TinyASR + Vulkan/CPU Multi-Room AI)",
         "room_id": state.room_id,
         "room_name": room_name,
         "has_pin": has_pin,
@@ -778,9 +793,13 @@ async fn api_health(
         "cold_start_ms": state.cold_start_ms,
         "rss_mb": current_rss_mb(),
         "binary_size_mb": current_binary_size_mb(),
-        "metal_mt_available": state.metal_mt.is_some(),
-        "metal_mt_loaded": state.metal_mt.as_ref().map(|m| m.is_loaded()).unwrap_or(false),
-        "metal_mt_model": state.metal_mt.as_ref().map(|m| m.label()).unwrap_or("Không có"),
+        "models_root": models.models_root.to_string_lossy(),
+        "disk_free_gb": disk_free_gb(&models.models_root),
+        "mt_quant_prefer": models.mt_quant_prefer,
+        "has_any_tinyasr": models.has_any_tinyasr(),
+        "metal_mt_available": metal_mt.is_some(),
+        "metal_mt_loaded": metal_mt.as_ref().map(|m| m.is_loaded()).unwrap_or(false),
+        "metal_mt_model": metal_mt.as_ref().map(|m| m.label().to_string()).unwrap_or_else(|| "Không có".to_string()),
         "has_google_key": state.cloud_mt.has_google_key(),
         "has_soniox_key": !state.cloud_cfg.soniox_api_key.is_empty(),
         "has_gemini_key": has_gemini,
@@ -788,19 +807,17 @@ async fn api_health(
         "audience_total": total_audience,
         "audience_counts": counts,
         "models": {
-            "zipformer_vi": state.models.zipformer_vi.is_some(),
-            "zipformer_vi_70k": state.models.zipformer_vi_70k.is_some(),
-            "bkai_gipformer_vi": state.models.bkai_gipformer_vi.is_some(),
-            "zipformer_multi": state.models.zipformer_multi.is_some(),
-            "zipformer_fr": state.models.zipformer_fr.is_some(),
-            "whisper_turbo": state.models.whisper_turbo.is_some(),
-            "moonshine_en": state.models.moonshine_en.is_some(),
-            "moonshine_zh": state.models.moonshine_zh.is_some(),
-            "moonshine_ja": state.models.moonshine_ja.is_some(),
-            "moonshine_ko": state.models.moonshine_ko.is_some(),
-            "hy_mt2_gguf": state.models.hy_mt2_gguf.is_some(),
-            "gemmax2_2b_gguf": state.models.gemmax2_2b_gguf.is_some(),
-            "hy_mt15_7b_gguf": state.models.hy_mt15_7b_gguf.is_some(),
+            "tinyasr_vad": models.tinyasr_vad.is_some(),
+            "tinyasr_lid": models.tinyasr_lid.is_some(),
+            "tinyasr_vi": models.tinyasr_vi.is_some(),
+            "tinyasr_en": models.tinyasr_en.is_some(),
+            "tinyasr_zh": models.tinyasr_zh.is_some(),
+            "tinyasr_ja": models.tinyasr_ja.is_some(),
+            "tinyasr_ko": models.tinyasr_ko.is_some(),
+            "tinyasr_fr": models.tinyasr_fr.is_some(),
+            "hy_mt2_gguf": models.hy_mt2_gguf.is_some(),
+            "gemmax2_2b_gguf": models.gemmax2_2b_gguf.is_some(),
+            "hy_mt15_7b_gguf": models.hy_mt15_7b_gguf.is_some(),
         },
         "settings": settings,
         "brain": brain,
@@ -1083,7 +1100,7 @@ async fn api_set_google_key(
     let k = payload.api_key.trim().to_string();
     manager.core.cloud_mt.set_google_key(&k);
     let saved =
-        crate::config::SharedCloudConfig::save_google_key(&manager.core.models.cache_root, &k);
+        crate::config::SharedCloudConfig::save_google_key(&manager.core.cache_root, &k);
     if let Err(ref e) = saved {
         tracing::warn!("Could not persist google_api_key to cloud_config.json: {e}");
     }
@@ -1093,6 +1110,210 @@ async fn api_set_google_key(
         "has_google_key": has,
         "persisted": saved.is_ok(),
     }))
+}
+
+#[derive(Deserialize)]
+struct ModelDownloadPayload {
+    ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ModelDeletePayload {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct ModelStoragePayload {
+    models_dir: String,
+    #[serde(default)]
+    move_existing: bool,
+}
+
+#[derive(Deserialize)]
+struct MtQuantPayload {
+    prefer: String,
+}
+
+async fn api_models_status(State(manager): State<Arc<RoomManager>>) -> impl IntoResponse {
+    let models = manager.core.models_snapshot();
+    let items = manager.core.model_manager.status_list(&models).await;
+    let any_dl = manager.core.model_manager.any_downloading().await;
+    let metal_mt = manager.core.current_metal_mt();
+    Json(serde_json::json!({
+        "ok": true,
+        "models_root": models.models_root.to_string_lossy(),
+        "default_models_root": models.cache_root.join("models").to_string_lossy(),
+        "disk_free_gb": disk_free_gb(&models.models_root),
+        "mt_quant_prefer": models.mt_quant_prefer,
+        "metal_mt_model": metal_mt.as_ref().map(|m| m.label().to_string()).unwrap_or_else(|| "Không có".to_string()),
+        "metal_mt_loaded": metal_mt.as_ref().map(|m| m.is_loaded()).unwrap_or(false),
+        "has_any_tinyasr": models.has_any_tinyasr(),
+        "any_downloading": any_dl,
+        "items": items,
+    }))
+}
+
+async fn api_models_download(
+    State(manager): State<Arc<RoomManager>>,
+    Json(payload): Json<ModelDownloadPayload>,
+) -> Response {
+    let models = manager.core.models_snapshot();
+    let core_cb = manager.core.clone();
+    match manager
+        .core
+        .model_manager
+        .start_downloads(payload.ids, models.models_root, move || {
+            let _ = core_cb.reload_models_and_mt(false);
+        })
+        .await
+    {
+        Ok(started) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "started": started })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_models_delete(
+    State(manager): State<Arc<RoomManager>>,
+    Json(payload): Json<ModelDeletePayload>,
+) -> Response {
+    if manager.any_room_running().await {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Đang có phòng chạy phiên dịch — hãy dừng phiên dịch trước khi xóa model."
+            })),
+        )
+            .into_response();
+    }
+    let models = manager.core.models_snapshot();
+    match manager
+        .core
+        .model_manager
+        .delete_model(&payload.id, &models.models_root)
+        .await
+    {
+        Ok(()) => {
+            let _ = manager.core.reload_models_and_mt(true);
+            (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response()
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_models_storage(
+    State(manager): State<Arc<RoomManager>>,
+    Json(payload): Json<ModelStoragePayload>,
+) -> Response {
+    if manager.any_room_running().await {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Đang có phòng chạy phiên dịch — hãy dừng trước khi đổi thư mục lưu model."
+            })),
+        )
+            .into_response();
+    }
+    if manager.core.model_manager.any_downloading().await {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Đang tải model — vui lòng chờ tải xong trước khi đổi thư mục lưu."
+            })),
+        )
+            .into_response();
+    }
+    let cur = manager.core.models_snapshot();
+    let cache_root = manager.core.cache_root.clone();
+    let old_root = cur.models_root.clone();
+    let new_dir_str = payload.models_dir.clone();
+    let move_existing = payload.move_existing;
+
+    let res = tokio::task::spawn_blocking(move || {
+        change_models_storage_dir(&cache_root, &old_root, &new_dir_str, move_existing)
+    })
+    .await;
+
+    match res {
+        Ok(Ok((new_path, moved_files))) => {
+            let fresh = manager.core.reload_models_and_mt(true);
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "ok": true,
+                    "models_root": new_path.to_string_lossy(),
+                    "moved_files": moved_files,
+                    "disk_free_gb": disk_free_gb(&fresh.models_root),
+                })),
+            )
+                .into_response()
+        }
+        Ok(Err(e)) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn api_models_mt_quant(
+    State(manager): State<Arc<RoomManager>>,
+    Json(payload): Json<MtQuantPayload>,
+) -> Response {
+    let pref = payload.prefer.trim().to_ascii_lowercase();
+    if !matches!(pref.as_str(), "auto" | "q4" | "q6" | "q8") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "ok": false,
+                "error": "Giá trị lượng tử hóa không hợp lệ (chọn: auto, q4, q6, hoặc q8)."
+            })),
+        )
+            .into_response();
+    }
+    let mut cfg = StorageConfig::load(&manager.core.cache_root);
+    cfg.mt_quant_prefer = pref.clone();
+    if let Err(e) = cfg.save(&manager.core.cache_root) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "ok": false, "error": e.to_string() })),
+        )
+            .into_response();
+    }
+    let fresh = manager.core.reload_models_and_mt(false);
+    let metal_label = manager
+        .core
+        .current_metal_mt()
+        .map(|m| m.label().to_string())
+        .unwrap_or_else(|| "Không có".to_string());
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "mt_quant_prefer": fresh.mt_quant_prefer,
+            "metal_mt_model": metal_label,
+        })),
+    )
+        .into_response()
 }
 
 /// 5-Discipline Bidirectional Academic Terminology Showcase (0% Slide):
@@ -1234,9 +1455,9 @@ async fn api_benchmark(State(manager): State<Arc<RoomManager>>) -> Response {
             .into_response();
     }
     let state = manager.default_room().await;
-    // 1. ASR WAV A/B benchmark using a synthesized macOS Vietnamese WAV (falls back to bundled WAV on Windows/Linux)
-    let models = state.models.clone();
-    let (asr_bench_30m, asr_bench_70k, asr_bench_bkai) = tokio::task::spawn_blocking(move || {
+    // 1. Pure-Rust TinyASR WAV benchmark (uses macOS `say` or local WAV sample if present)
+    let models = manager.core.models_snapshot();
+    let asr_bench = tokio::task::spawn_blocking(move || {
         #[cfg(target_os = "macos")]
         {
             let wav_path = PathBuf::from("/tmp/auravoice_rs_bench.wav");
@@ -1263,53 +1484,21 @@ async fn api_benchmark(State(manager): State<Arc<RoomManager>>) -> Response {
                 ])
                 .status();
 
-            if wav_path.is_file() && models.zipformer_vi.is_some() {
-                let res_30m = benchmark_wav_asr("zipformer-vi-30m", &models, &wav_path).ok();
-                let res_70k = if models.zipformer_vi_70k.is_some() {
-                    benchmark_wav_asr("zipformer-vi-70k", &models, &wav_path).ok()
-                } else {
-                    None
-                };
-                let res_bkai = if models.bkai_gipformer_vi.is_some() {
-                    benchmark_wav_asr("bkai-gipformer-vi", &models, &wav_path).ok()
-                } else {
-                    None
-                };
+            if wav_path.is_file() && models.tinyasr_vi.is_some() {
+                let res = benchmark_wav_asr("vie_Latn", &models, &wav_path).ok();
                 let _ = std::fs::remove_file(&aiff);
                 let _ = std::fs::remove_file(&wav_path);
-                return (res_30m, res_70k, res_bkai);
+                return res;
             }
         }
-        // Fallback: use bundled test_wavs (cross-platform Windows / macOS / Linux)
-        if let Some(dir_70k) = &models.zipformer_vi_70k {
-            let vi_wav = dir_70k.join("test_wavs").join("0.wav");
-            if vi_wav.is_file() && models.zipformer_vi.is_some() {
-                let res_bkai = if models.bkai_gipformer_vi.is_some() {
-                    benchmark_wav_asr("bkai-gipformer-vi", &models, &vi_wav).ok()
-                } else {
-                    None
-                };
-                return (
-                    benchmark_wav_asr("zipformer-vi-30m", &models, &vi_wav).ok(),
-                    benchmark_wav_asr("zipformer-vi-70k", &models, &vi_wav).ok(),
-                    res_bkai,
-                );
-            }
+        let sample_wav = models.models_root.join("tinyasr").join("bench_vi.wav");
+        if sample_wav.is_file() && models.tinyasr_vi.is_some() {
+            return benchmark_wav_asr("vie_Latn", &models, &sample_wav).ok();
         }
-        if let Some(wdir) = &models.whisper_turbo {
-            let test_wav = wdir.join("test_wavs").join("0.wav");
-            if test_wav.is_file() {
-                return (
-                    benchmark_wav_asr("whisper-turbo", &models, &test_wav).ok(),
-                    None,
-                    None,
-                );
-            }
-        }
-        (None, None, None)
+        None
     })
     .await
-    .unwrap_or((None, None, None));
+    .unwrap_or(None);
 
     // 2. Offline Faithful Translation Benchmark across the 5 school conference target languages (EN, ZH, FR, JA, KO)
     let mut mt_runs = Vec::new();
@@ -1356,18 +1545,8 @@ async fn api_benchmark(State(manager): State<Arc<RoomManager>>) -> Response {
             "cold_start_ms": state.cold_start_ms,
             "binary_size_mb": current_binary_size_mb(),
             "rss_mb_after_models": current_rss_mb(),
-            "python_comparison": {
-                "cold_start_ms_typical": 3200.0,
-                "installer_size_mb": 169.2,
-                "idle_rss_mb_typical": 190.0,
-                "hymt2_ipc": "Spawns external llama-server + HTTP localhost roundtrip",
-                "rust_hymt2": "In-process Apple Metal GPU + zero-copy live token stream"
-            }
         },
-        "asr_benchmark": asr_bench_bkai.clone().or_else(|| asr_bench_70k.clone()).or_else(|| asr_bench_30m.clone()),
-        "asr_benchmark_bkai": asr_bench_bkai,
-        "asr_benchmark_30m": asr_bench_30m,
-        "asr_benchmark_70k": asr_bench_70k,
+        "asr_benchmark": asr_bench,
         "metal_mt_benchmarks": mt_runs,
     }))
     .into_response()

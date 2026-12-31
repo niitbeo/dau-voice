@@ -1,12 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs::OpenOptions;
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{Manager, RunEvent};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 #[cfg(windows)]
 use std::os::windows::io::AsRawHandle;
@@ -164,11 +168,16 @@ struct SidecarHandle {
     _job: Option<WinJobGuard>,
 }
 
-struct SidecarState(Arc<Mutex<SidecarHandle>>);
+struct SidecarState {
+    handle: Arc<Mutex<SidecarHandle>>,
+    port: Arc<AtomicU16>,
+    admin_token: Arc<Mutex<String>>,
+    quitting: Arc<AtomicBool>,
+}
 
 impl SidecarState {
     fn kill_if_running(&self) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.handle.lock() {
             if let Some(mut child) = guard.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -178,6 +187,82 @@ impl SidecarState {
                 guard._job = None;
             }
         }
+    }
+
+    fn current_port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
+    }
+
+    fn current_token(&self) -> String {
+        self.admin_token
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// Lightweight zero-dependency check against local sidecar `/api/rooms` to determine if
+/// any conference room is currently live before deciding whether `X` hides to tray or exits.
+fn has_active_translation_room(port: u16, admin_token: &str) -> bool {
+    if port == 0 {
+        return false;
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(300)));
+    let req = format!(
+        "GET /api/rooms HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Admin-Token: {admin_token}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut body = String::new();
+    let _ = stream.read_to_string(&mut body);
+    if let Some(idx) = body.find("\"active_rooms\"") {
+        let rest = &body[idx + "\"active_rooms\"".len()..];
+        if let Some(colon) = rest.find(':') {
+            let digits: String = rest[colon + 1..]
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(n) = digits.parse::<usize>() {
+                return n > 0;
+            }
+        }
+    }
+    false
+}
+
+fn open_url_external(url: &str) {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", "", url])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        let _ = cmd.spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Command::new("open").arg(url).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+fn restore_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
     }
 }
 
@@ -286,13 +371,91 @@ fn main() {
         #[cfg(windows)]
         _job: None,
     }));
+    let port_shared = Arc::new(AtomicU16::new(0));
+    let token_shared = Arc::new(Mutex::new(String::new()));
+    let quitting_shared = Arc::new(AtomicBool::new(false));
+
     let setup_holder = sidecar_holder.clone();
+    let setup_port = port_shared.clone();
+    let setup_token = token_shared.clone();
 
     let app = tauri::Builder::default()
-        .manage(SidecarState(sidecar_holder.clone()))
+        .manage(SidecarState {
+            handle: sidecar_holder.clone(),
+            port: port_shared.clone(),
+            admin_token: token_shared.clone(),
+            quitting: quitting_shared.clone(),
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app_handle = window.app_handle();
+                if let Some(state) = app_handle.try_state::<SidecarState>() {
+                    if !state.quitting.load(Ordering::SeqCst) {
+                        let port = state.current_port();
+                        let tok = state.current_token();
+                        if has_active_translation_room(port, &tok) {
+                            // Protect live auditorium conference from accidental X-click: hide to tray!
+                            api.prevent_close();
+                            let _ = window.hide();
+                            return;
+                        }
+                    }
+                }
+            }
+        })
         .setup(move |app| {
             let port = find_free_port(18888);
             let admin_token = generate_admin_token();
+            setup_port.store(port, Ordering::Relaxed);
+            if let Ok(mut g) = setup_token.lock() {
+                *g = admin_token.clone();
+            }
+
+            // Build Windows/macOS System Tray icon + menu for background conference operation
+            let show_i = MenuItem::with_id(app, "show", "Mở cửa sổ điều khiển DAU Voice", true, None::<&str>)?;
+            let overlay_i = MenuItem::with_id(app, "overlay", "Mở màn hình chiếu LED", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Thoát hoàn toàn DAU Voice", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&show_i, &overlay_i, &quit_i])?;
+
+            let mut tray_builder = TrayIconBuilder::with_id("dau-voice-tray")
+                .tooltip("DAU Voice v2.0 — Phiên dịch Hội nghị")
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        restore_main_window(tray.app_handle());
+                    }
+                })
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => restore_main_window(app),
+                    "overlay" => {
+                        if let Some(st) = app.try_state::<SidecarState>() {
+                            let p = st.current_port();
+                            let t = st.current_token();
+                            if p > 0 {
+                                open_url_external(&format!("http://127.0.0.1:{p}/overlay?token={t}"));
+                            }
+                        }
+                    }
+                    "quit" => {
+                        if let Some(st) = app.try_state::<SidecarState>() {
+                            st.quitting.store(true, Ordering::SeqCst);
+                            st.kill_if_running();
+                        }
+                        app.exit(0);
+                    }
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            let _tray = tray_builder.build(app)?;
+
             let handle = app.handle().clone();
             let holder = setup_holder.clone();
 

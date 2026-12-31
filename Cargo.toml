@@ -1,8 +1,8 @@
 [package]
 name = "auravoice-rs"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2021"
-description = "AuraVoice-RS — 100% Pure Rust Real-Time Voice ASR (sherpa-onnx) + Apple Metal GPU Translation (Hy-MT2 GGUF) + Multi-Lang QR Studio"
+description = "DAU Voice v2.0 — 100% Pure Rust Real-Time Conference AI (Telegram TinyASR + Hy-MT3 1.8B GGUF + Multi-Room QR Studio)"
 
 [dependencies]
 # Async runtime & HTTP/WebSocket server
@@ -10,7 +10,7 @@ tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["ws"] }
 futures-util = "0.3"
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 h2 = "0.4"
 http = "1"
 bytes = "1"
@@ -32,8 +32,9 @@ urlencoding = "2"
 # Native cross-platform Audio capture (0% Python/PortAudio)
 cpal = "0.18"
 
-# Native Offline AI Models (0% Python!)
-sherpa-onnx = "2.0.3"
+# Native Offline AI Models (100% Pure Rust TinyASR + gzip streaming!)
+tinyasr = { path = "crates/tinyasr" }
+flate2 = "1"
 
 [features]
 default = []

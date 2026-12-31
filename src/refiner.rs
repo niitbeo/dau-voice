@@ -2861,4 +2861,16 @@ mod tests {
             "trong giai đoạn 2020 năm qua chúng ta phát triển mạnh"
         );
     }
+
+    #[test]
+    fn test_normalize_vi_caps_preserves_tinyasr_mixed_case_and_punctuation() {
+        let tiny_vi = "Thưa thầy Lê Công Thành, đồ án City Design tại New York áp dụng Nghị định 136 và chứng chỉ HQE năm 2026.";
+        assert_eq!(normalize_vi_caps(tiny_vi), tiny_vi);
+
+        let tiny_ai = "Công nghệ a i giúp mô phỏng vi khí hậu và thông gió đối lưu chéo tại Đà Nẵng.";
+        assert_eq!(
+            normalize_vi_caps(tiny_ai),
+            "Công nghệ AI giúp mô phỏng vi khí hậu và thông gió đối lưu chéo tại Đà Nẵng."
+        );
+    }
 }

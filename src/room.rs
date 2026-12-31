@@ -1,9 +1,10 @@
-use crate::asr::RustAsrEngine;
+use crate::asr::{preflight_tinyasr, run_tinyasr_live_loop, TinyAsrPool};
 use crate::audio::{
     start_mic_capture, MicCaptureHandle, BROWSER_MIC_DEVICE_INDEX, BROWSER_TAB_DEVICE_INDEX,
 };
 use crate::config::{detect_lan_ip, DiscoveredModels, SharedCloudConfig, SharedGlossary};
 use crate::google_stt::{start_google_grpc_stream, GoogleGrpcHandle, GoogleStreamEvent};
+use crate::model_manager::ModelManager;
 use crate::mt_cloud::CloudTranslator;
 use crate::mt_local::{infer_flavor_from_path, MetalMtEngine, MetalMtFlavor, MtPriority};
 use crate::refiner::{
@@ -175,19 +176,23 @@ pub struct RoomSummary {
 }
 
 /// Heavy server-wide resources initialized ONCE and shared across all conference rooms
-/// (zero VRAM duplication for Vulkan GPU Hy-MT3 and shared HTTP/2 connection pool for Cloud MT).
+/// (zero VRAM duplication for Vulkan GPU Hy-MT3, shared TinyASR pool, and shared ModelManager).
 pub struct SharedCore {
     pub port: u16,
     pub lan_ip: String,
     #[allow(dead_code)]
     pub admin_token: Option<String>,
     pub cold_start_ms: f64,
-    pub models: DiscoveredModels,
+    pub cache_root: std::path::PathBuf,
+    pub models: std::sync::RwLock<DiscoveredModels>,
+    pub asr_pool: Arc<TinyAsrPool>,
+    pub model_manager: Arc<ModelManager>,
     pub cloud_cfg: SharedCloudConfig,
     pub glossary: SharedGlossary,
-    pub metal_mt: Option<MetalMtEngine>,
-    pub metal_gemmax2: Option<MetalMtEngine>,
-    pub metal_hymt7b: Option<MetalMtEngine>,
+    pub metal_mt: std::sync::RwLock<Option<MetalMtEngine>>,
+    pub metal_gemmax2: std::sync::RwLock<Option<MetalMtEngine>>,
+    pub metal_hymt7b: std::sync::RwLock<Option<MetalMtEngine>>,
+    spawn_gpu_workers: bool,
     pub cloud_mt: CloudTranslator,
     pub gemini_key_runtime: Arc<RwLock<String>>,
 }
@@ -201,8 +206,9 @@ impl SharedCore {
         spawn_gpu_workers: bool,
     ) -> Arc<Self> {
         let models = DiscoveredModels::discover();
-        let cloud_cfg = SharedCloudConfig::load_readonly(&models.cache_root);
-        let glossary = SharedGlossary::load_readonly(&models.cache_root);
+        let cache_root = models.cache_root.clone();
+        let cloud_cfg = SharedCloudConfig::load_readonly(&cache_root);
+        let glossary = SharedGlossary::load_readonly(&cache_root);
         let (metal_mt, metal_gemmax2, metal_hymt7b) = if spawn_gpu_workers {
             let metal_hymt2 = models.hy_mt2_gguf.clone().map(|p| {
                 let fl = infer_flavor_from_path(&p);
@@ -231,19 +237,79 @@ impl SharedCore {
             lan_ip,
             admin_token,
             cold_start_ms,
-            models,
+            cache_root,
+            models: std::sync::RwLock::new(models),
+            asr_pool: TinyAsrPool::new(),
+            model_manager: ModelManager::new(),
             cloud_cfg,
             glossary,
-            metal_mt,
-            metal_gemmax2,
-            metal_hymt7b,
+            metal_mt: std::sync::RwLock::new(metal_mt),
+            metal_gemmax2: std::sync::RwLock::new(metal_gemmax2),
+            metal_hymt7b: std::sync::RwLock::new(metal_hymt7b),
+            spawn_gpu_workers,
             cloud_mt,
             gemini_key_runtime: Arc::new(RwLock::new(init_gemini)),
         })
     }
 
+    pub fn models_snapshot(&self) -> DiscoveredModels {
+        self.models
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| DiscoveredModels::discover())
+    }
+
+    pub fn current_metal_mt(&self) -> Option<MetalMtEngine> {
+        self.metal_mt.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn current_metal_gemmax2(&self) -> Option<MetalMtEngine> {
+        self.metal_gemmax2.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn current_metal_hymt7b(&self) -> Option<MetalMtEngine> {
+        self.metal_hymt7b.read().ok().and_then(|g| g.clone())
+    }
+
+    /// Hot-reload discovered models and (only if GGUF paths changed) swap local MT workers cleanly.
+    pub fn reload_models_and_mt(&self, clear_asr_cache: bool) -> DiscoveredModels {
+        if clear_asr_cache {
+            self.asr_pool.clear();
+        }
+        let fresh = DiscoveredModels::discover();
+        if let Ok(mut g) = self.models.write() {
+            *g = fresh.clone();
+        }
+        if self.spawn_gpu_workers {
+            let sync_slot = |slot: &std::sync::RwLock<Option<MetalMtEngine>>,
+                             new_path: Option<std::path::PathBuf>,
+                             explicit_flavor: Option<MetalMtFlavor>| {
+                if let Ok(mut g) = slot.write() {
+                    let cur_path = g.as_ref().map(|m| m.model_path().to_path_buf());
+                    if cur_path != new_path {
+                        if let Some(old) = g.take() {
+                            old.shutdown();
+                        }
+                        *g = new_path.map(|p| {
+                            let fl = explicit_flavor.unwrap_or_else(|| infer_flavor_from_path(&p));
+                            MetalMtEngine::spawn_with_flavor(p, fl)
+                        });
+                    }
+                }
+            };
+            sync_slot(&self.metal_gemmax2, fresh.gemmax2_2b_gguf.clone(), Some(MetalMtFlavor::GemmaX2));
+            sync_slot(&self.metal_hymt7b, fresh.hy_mt15_7b_gguf.clone(), Some(MetalMtFlavor::HyMt7B));
+            let primary_path = fresh
+                .hy_mt2_gguf
+                .clone()
+                .or_else(|| fresh.gemmax2_2b_gguf.clone());
+            sync_slot(&self.metal_mt, primary_path, None);
+        }
+        fresh
+    }
+
     pub fn default_mt_mode(&self) -> &'static str {
-        if self.metal_mt.is_some() {
+        if self.current_metal_mt().is_some() {
             "offline-metal"
         } else if self.cloud_mt.has_google_key() {
             "two-pass-hybrid"
@@ -253,19 +319,19 @@ impl SharedCore {
     }
 
     pub fn default_asr_model(&self) -> &'static str {
-        if self.models.zipformer_vi.is_some() {
-            "zipformer-vi"
-        } else if self.models.whisper_turbo.is_some() {
-            "whisper-turbo"
+        let models = self.models_snapshot();
+        if models.has_any_tinyasr() {
+            "tinyasr"
         } else if !self.cloud_cfg.google_api_key.trim().is_empty() {
             "google-cloud-stt"
         } else {
-            "zipformer-vi"
+            "tinyasr"
         }
     }
 }
 
 pub struct AppState {
+    pub core: Arc<SharedCore>,
     pub room_id: String,
     pub room_name: RwLock<String>,
     pub room_pin: RwLock<Option<String>>,
@@ -278,13 +344,9 @@ pub struct AppState {
     pub admin_token: Option<String>,
     pub cold_start_ms: f64,
     pub session_start: std::time::Instant,
-    pub models: DiscoveredModels,
     pub cloud_cfg: SharedCloudConfig,
     #[allow(dead_code)]
     pub glossary: SharedGlossary,
-    pub metal_mt: Option<MetalMtEngine>,
-    pub metal_gemmax2: Option<MetalMtEngine>,
-    pub metal_hymt7b: Option<MetalMtEngine>,
     pub cloud_mt: CloudTranslator,
     pub refiner: ScientificRefiner,
 
@@ -334,7 +396,7 @@ impl AppState {
     }
 
     pub fn from_shared_core(
-        core: &SharedCore,
+        core: &Arc<SharedCore>,
         room_id: String,
         room_name: String,
         room_pin: Option<String>,
@@ -347,7 +409,7 @@ impl AppState {
         let (studio_tx, _) = broadcast::channel(256);
         let (rms_tx, _) = broadcast::channel(64);
         let sl = source_lang
-            .filter(|s| crate::config::LANGUAGES.iter().any(|l| l.code == s))
+            .filter(|s| s == "auto" || crate::config::LANGUAGES.iter().any(|l| l.code == s))
             .unwrap_or_else(|| "vie_Latn".to_string());
         let tl = target_lang
             .filter(|s| crate::config::LANGUAGES.iter().any(|l| l.code == s))
@@ -355,19 +417,13 @@ impl AppState {
         let mt = mt_mode
             .filter(|m| !m.trim().is_empty())
             .unwrap_or_else(|| core.default_mt_mode().to_string());
-        let default_asr = match sl.as_str() {
-            "eng_Latn" if core.models.moonshine_en.is_some() => "moonshine-en",
-            "zho_Hans" | "zho_Hant" if core.models.moonshine_zh.is_some() => "moonshine-zh",
-            "jpn_Jpan" if core.models.moonshine_ja.is_some() => "moonshine-ja",
-            "kor_Hang" if core.models.moonshine_ko.is_some() => "moonshine-ko",
-            "fra_Latn" if core.models.zipformer_fr.is_some() => "zipformer-fr",
-            _ => core.default_asr_model(),
-        };
+        let default_asr = core.default_asr_model();
         let clean_pin = room_pin
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty());
 
         Arc::new(Self {
+            core: core.clone(),
             room_id,
             room_name: RwLock::new(room_name),
             room_pin: RwLock::new(clean_pin),
@@ -378,12 +434,8 @@ impl AppState {
             admin_token: core.admin_token.clone(),
             cold_start_ms: core.cold_start_ms,
             session_start: std::time::Instant::now(),
-            models: core.models.clone(),
             cloud_cfg: core.cloud_cfg.clone(),
             glossary: core.glossary.clone(),
-            metal_mt: core.metal_mt.clone(),
-            metal_gemmax2: core.metal_gemmax2.clone(),
-            metal_hymt7b: core.metal_hymt7b.clone(),
             cloud_mt,
             refiner: ScientificRefiner::new(),
             brain: Mutex::new(SessionBrain::default()),
@@ -569,26 +621,19 @@ impl AppState {
         mt_mode: &str,
         src_lang: &str,
         tgt_lang: &str,
-    ) -> Option<&MetalMtEngine> {
-        let ok = |m: &&MetalMtEngine| m.is_healthy() && m.supports_pair(src_lang, tgt_lang);
+    ) -> Option<MetalMtEngine> {
+        let ok = |m: &MetalMtEngine| m.is_healthy() && m.supports_pair(src_lang, tgt_lang);
+        let mt = self.core.current_metal_mt();
+        let gx = self.core.current_metal_gemmax2();
+        let h7 = self.core.current_metal_hymt7b();
         if mt_mode == "offline-gemmax2" {
-            self.metal_gemmax2
-                .as_ref()
-                .filter(ok)
-                .or_else(|| self.metal_mt.as_ref().filter(ok))
+            gx.filter(ok).or_else(|| mt.filter(ok))
         } else if mt_mode == "offline-hymt7b" {
-            self.metal_hymt7b
-                .as_ref()
-                .filter(ok)
-                .or_else(|| self.metal_mt.as_ref().filter(ok))
-                .or_else(|| self.metal_gemmax2.as_ref().filter(ok))
+            h7.filter(ok)
+                .or_else(|| mt.filter(ok))
+                .or_else(|| gx.filter(ok))
         } else {
-            // Method B Smart Offline ("offline-metal" / "offline-hymt2"):
-            // Hy-MT2-1.8B for EN/JA/TH/KO/ZH + auto GemmaX2-2B for Lao/Khmer
-            self.metal_mt
-                .as_ref()
-                .filter(ok)
-                .or_else(|| self.metal_gemmax2.as_ref().filter(ok))
+            mt.filter(ok).or_else(|| gx.filter(ok))
         }
     }
 
@@ -775,7 +820,7 @@ impl AppState {
         // - "offline-metal" -> 100% offline Apple Metal GPU Hy-MT2 ($0 API), with free $0 endpoint ONLY for Lao/Khmer
         // - "two-pass-hybrid" or "cloud-google" -> ultra-fast Cloud draft (~150-250ms!)
         let is_offline_mode = Self::is_offline_mt_mode(&mt_mode);
-        let selected_metal = self.select_metal_for(&mt_mode, &src_lang, &tgt_lang).cloned();
+        let selected_metal = self.select_metal_for(&mt_mode, &src_lang, &tgt_lang);
         let metal_ok = selected_metal.is_some();
         let use_cloud_pass1 =
             ((mt_mode == "cloud-google" || mt_mode == "two-pass-hybrid")
@@ -1275,7 +1320,7 @@ impl AppState {
                 &mut working_brain,
                 &pass2_backend,
                 &gemini_key,
-                active_metal,
+                active_metal.as_ref(),
             )
             .await;
 
@@ -1833,14 +1878,18 @@ impl AppState {
         let _lifecycle = self.lifecycle_lock.lock().await;
         self.stop_live_capture_unlocked().await;
         if mt_mode == "offline-gemmax2" {
-            if let Some(metal) = &self.metal_gemmax2 {
+            if let Some(metal) = self.core.current_metal_gemmax2() {
                 metal.warmup_async();
             }
         } else if mt_mode == "offline-hymt7b" {
-            if let Some(metal) = self.metal_hymt7b.as_ref().or(self.metal_mt.as_ref()) {
+            if let Some(metal) = self
+                .core
+                .current_metal_hymt7b()
+                .or_else(|| self.core.current_metal_mt())
+            {
                 metal.warmup_async();
             }
-        } else if let Some(metal) = &self.metal_mt {
+        } else if let Some(metal) = self.core.current_metal_mt() {
             metal.warmup_async();
         }
 
@@ -2038,8 +2087,8 @@ impl AppState {
                                 && (wc >= last_tr_words + 8
                                     || (wc > last_tr_words && elapsed_ms >= 2200));
                             let metal_ready = state_bg
-                                .metal_mt
-                                .as_ref()
+                                .core
+                                .current_metal_mt()
                                 .map(|m| m.is_loaded())
                                 .unwrap_or(false);
                             if allow_local_preview
@@ -2061,7 +2110,7 @@ impl AppState {
                                 let extra_stabs_ref = extra_mt_stabs.clone();
                                 tokio::spawn(async move {
                                     let cur_mt = st.settings.read().await.mt_mode.clone();
-                                    let Some(metal) = st.select_metal_for(&cur_mt, &det, &tl).cloned() else {
+                                    let Some(metal) = st.select_metal_for(&cur_mt, &det, &tl) else {
                                         inflight_ref.store(false, Ordering::SeqCst);
                                         return;
                                     };
@@ -2108,7 +2157,7 @@ impl AppState {
                                         .into_iter()
                                         .take(2)
                                     {
-                                        let Some(extra_metal) = st.select_metal_for(&cur_mt, &det, &extra_lang).cloned() else {
+                                        let Some(extra_metal) = st.select_metal_for(&cur_mt, &det, &extra_lang) else {
                                             continue;
                                         };
                                         if gen_ref.load(Ordering::SeqCst) != gen_now {
@@ -2403,17 +2452,18 @@ impl AppState {
             return Ok(snap);
         }
 
-        // Offline Pure Rust `sherpa-onnx` path (load ONNX models off the Tokio worker threads!)
-        let asr_model_load = asr_model.clone();
-        let models_load = self.models.clone();
-        let mut engine = match tokio::task::spawn_blocking(move || {
-            RustAsrEngine::load(&asr_model_load, &models_load)
+        // Offline 100% Pure Rust Telegram TinyASR path (Apache-2.0, built-in VAD + punctuation + 78-lang Auto-LID)
+        let models_load = self.core.models_snapshot();
+        let pool_load = self.core.asr_pool.clone();
+        let src_lang_preflight = source_lang.clone();
+        let (start_nllb, active_asr_name) = match tokio::task::spawn_blocking(move || {
+            preflight_tinyasr(&pool_load, &models_load, &src_lang_preflight)
         })
         .await
         .map_err(|e| anyhow!("ASR load join error: {e}"))
         .and_then(|r| r)
         {
-            Ok(e) => e,
+            Ok(v) => v,
             Err(e) => {
                 if let Some(m) = mic {
                     tokio::task::spawn_blocking(move || m.stop()).await.ok();
@@ -2421,11 +2471,8 @@ impl AppState {
                 return Err(e);
             }
         };
-        let active_asr_name = match &engine {
-            RustAsrEngine::OnlineStreaming { name, .. } => name.clone(),
-            RustAsrEngine::HybridViTwoPass { name, .. } => name.clone(),
-            RustAsrEngine::OfflineVad { name, .. } => name.clone(),
-        };
+        let auto_lid = source_lang == "auto";
+        let effective_asr_model = "tinyasr".to_string();
 
         // Bounded FIFO commit worker preserves chronological order while preventing unbounded latency pileup on CPU-only PCs
         let (off_commit_tx, mut off_commit_rx) =
@@ -2528,68 +2575,83 @@ impl AppState {
         let tgt_l_off = target_lang.clone();
         let hw_shared = self.asr_hotwords.clone();
         let hw_ver_shared = self.asr_hotwords_ver.clone();
+        let pool_run = self.core.asr_pool.clone();
+        let models_run = self.core.models_snapshot();
         // Seed initial dynamic hotwords from SessionBrain right at capture start
         self.sync_asr_hotwords().await;
 
         let asr_thread = std::thread::Builder::new()
             .name("auravoice-asr".into())
             .spawn(move || {
-                let mut applied_hw_ver = u64::MAX;
                 let mut asr_stab = PrefixStabilizer::new(120);
                 let mut clause_committer = ClauseCommitter::new_offline_fast();
-                let turn_gen = Arc::new(AtomicU64::new(1));
-                let partial_inflight = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let mut last_tr_words = 0usize;
-                let mut last_tr_at = std::time::Instant::now()
-                    .checked_sub(std::time::Duration::from_secs(5))
-                    .unwrap_or_else(std::time::Instant::now);
-                let silence_pad = vec![0.0f32; 4800]; // 0.30s silence padding when Loopback/ScreenCaptureKit pauses
-                let mut idle_ticks = 0u32;
+                let state_rms = state_bg.clone();
 
-                // Wordly / Interprefy no-flicker standard: emit calm monotonic source words while speaking,
-                // and commit grammatically stable translated clauses (15–25 words via ClauseCommitter)
-                // without mid-sentence English rewrites competing for GPU & eye focus!
-                let allow_local_preview = false;
+                run_tinyasr_live_loop(
+                    pool_run,
+                    models_run,
+                    start_nllb,
+                    auto_lid,
+                    pcm_rx,
+                    hw_shared,
+                    hw_ver_shared,
+                    move || {
+                        state_rms.usage.add_local_stt_ms(100);
+                    },
+                    move |ev| {
+                        if ev.auto_switched {
+                            asr_stab.reset();
+                            clause_committer = ClauseCommitter::new_offline_fast();
+                            let st_sw = state_bg.clone();
+                            let det_lang = ev.detected_lang.clone();
+                            let eng_name = ev.engine_name.clone();
+                            let conf = ev.lid_confidence;
+                            rt_handle.spawn(async move {
+                                let snap = {
+                                    let mut s = st_sw.settings.write().await;
+                                    s.active_asr_name = eng_name.clone();
+                                    s.clone()
+                                };
+                                let _ = st_sw.studio_tx.send(
+                                    serde_json::json!({
+                                        "type": "asr_lang_detected",
+                                        "lang": det_lang,
+                                        "confidence": (conf * 100.0).round() / 100.0,
+                                        "engine_name": eng_name,
+                                    })
+                                    .to_string(),
+                                );
+                                let _ = st_sw.studio_tx.send(
+                                    serde_json::json!({ "type": "status", "settings": snap })
+                                        .to_string(),
+                                );
+                            });
+                            return;
+                        }
 
-                loop {
-                    let chunk = match pcm_rx.recv_timeout(std::time::Duration::from_millis(300)) {
-                        Ok(c) => {
-                            idle_ticks = 0;
-                            let rms = (c.iter().map(|&x| x * x).sum::<f32>() / c.len().max(1) as f32).sqrt();
-                            if rms >= 0.004 {
-                                state_bg.usage.add_local_stt_ms(100);
-                            }
-                            c
-                        }
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                            if idle_ticks < 6 {
-                                idle_ticks += 1;
-                                silence_pad.clone()
-                            } else {
-                                continue;
-                            }
-                        }
-                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                    };
-                    let cur_hw_ver = hw_ver_shared.load(Ordering::Relaxed);
-                    if cur_hw_ver != applied_hw_ver {
-                        applied_hw_ver = cur_hw_ver;
-                        if let Ok(phrases) = hw_shared.read() {
-                            engine.set_hotwords(&phrases);
-                        }
-                    }
-                    let events = engine.push_audio(&chunk);
-                    for ev in events {
                         if !ev.is_final {
                             let norm = normalize_vi_caps(&ev.text);
                             let stab = asr_stab.update(&norm);
                             if !stab.should_emit {
-                                continue;
+                                return;
                             }
-                            let step = clause_committer.on_partial(&stab.confirmed, &stab.tentative);
+                            let eff_conf = if !ev.open_text.is_empty()
+                                && ev.open_text.split_whitespace().count()
+                                    >= stab.confirmed.split_whitespace().count()
+                            {
+                                normalize_vi_caps(&ev.open_text)
+                            } else {
+                                stab.confirmed.clone()
+                            };
+                            let eff_tent = if eff_conf == normalize_vi_caps(&ev.open_text)
+                                && !ev.open_text.is_empty()
+                            {
+                                normalize_vi_caps(&ev.tail_text)
+                            } else {
+                                stab.tentative.clone()
+                            };
+                            let step = clause_committer.on_partial(&eff_conf, &eff_tent);
                             if !step.to_commit.is_empty() {
-                                turn_gen.fetch_add(1, Ordering::SeqCst);
-                                last_tr_words = 0;
                                 for clause in step.to_commit {
                                     if off_commit_tx
                                         .try_send((
@@ -2624,126 +2686,8 @@ impl AppState {
                                     let _ = tx.try_send(partial_msg.clone());
                                 }
                             }
-
-                            // Mid-sentence local LLM preview (disabled by default in Calm Conference mode)
-                            let wc = step.rem_full.split_whitespace().count();
-                            let elapsed_ms = last_tr_at.elapsed().as_millis();
-                            if allow_local_preview
-                                && wc >= 4
-                                && wc >= last_tr_words + 3
-                                && elapsed_ms >= 650
-                                && state_bg.metal_mt.is_some()
-                                && !partial_inflight.swap(true, Ordering::SeqCst)
-                            {
-                                last_tr_words = wc;
-                                last_tr_at = std::time::Instant::now();
-                                let st = state_bg.clone();
-                                let snap_src = step.rem_full.clone();
-                                let det = ev.detected_lang.clone();
-                                let tl = tgt_l_off.clone();
-                                let gen_now = turn_gen.load(Ordering::SeqCst);
-                                let gen_ref = turn_gen.clone();
-                                let inflight_ref = partial_inflight.clone();
-                                let mt_stab_ref = mt_stab.clone();
-                                let extra_stabs_ref = extra_mt_stabs.clone();
-                                rt_handle.spawn(async move {
-                                    let cur_mt = st.settings.read().await.mt_mode.clone();
-                                    let Some(metal) = st.select_metal_for(&cur_mt, &det, &tl).cloned() else {
-                                        inflight_ref.store(false, Ordering::SeqCst);
-                                        return;
-                                    };
-
-                                    if det != tl && gen_ref.load(Ordering::SeqCst) == gen_now {
-                                        let targets: Vec<mpsc::Sender<String>> = {
-                                            let clients = st.audience_clients.read().await;
-                                            clients
-                                                .values()
-                                                .filter(|c| c.lang == "main" || c.lang == tl)
-                                                .map(|c| c.tx.clone())
-                                                .collect()
-                                        };
-                                        run_metal_preview_stream(
-                                            &st,
-                                            &metal,
-                                            &snap_src,
-                                            &det,
-                                            &tl,
-                                            gen_now,
-                                            &gen_ref,
-                                            mt_stab_ref,
-                                            true,
-                                            targets,
-                                        )
-                                        .await;
-                                    }
-
-                                    let mut extra_by_lang: HashMap<String, Vec<mpsc::Sender<String>>> = HashMap::new();
-                                    {
-                                        let clients = st.audience_clients.read().await;
-                                        for c in clients.values() {
-                                            if c.lang != "main" && c.lang != tl {
-                                                extra_by_lang
-                                                    .entry(c.lang.clone())
-                                                    .or_default()
-                                                    .push(c.tx.clone());
-                                            }
-                                        }
-                                    }
-
-                                    for (extra_lang, senders) in extra_by_lang
-                                        .into_iter()
-                                        .take(2)
-                                    {
-                                        let Some(extra_metal) = st.select_metal_for(&cur_mt, &det, &extra_lang).cloned() else {
-                                            continue;
-                                        };
-                                        if gen_ref.load(Ordering::SeqCst) != gen_now {
-                                            break;
-                                        }
-                                        if extra_lang == det {
-                                            let st_ev = serde_json::json!({
-                                                "type": "mt_stream",
-                                                "id": 0,
-                                                "source_text": snap_src,
-                                                "translation": snap_src,
-                                                "confirmed": snap_src,
-                                                "tentative": "",
-                                                "source_lang": det,
-                                                "target_lang": extra_lang,
-                                            })
-                                            .to_string();
-                                            for tx in senders {
-                                                let _ = tx.try_send(st_ev.clone());
-                                            }
-                                            continue;
-                                        }
-                                        let lang_stab = {
-                                            let mut map = extra_stabs_ref.lock().await;
-                                            map.entry(extra_lang.clone())
-                                                .or_insert_with(|| Arc::new(Mutex::new(PrefixStabilizer::new(90))))
-                                                .clone()
-                                        };
-                                        run_metal_preview_stream(
-                                            &st,
-                                            &extra_metal,
-                                            &snap_src,
-                                            &det,
-                                            &extra_lang,
-                                            gen_now,
-                                            &gen_ref,
-                                            lang_stab,
-                                            false,
-                                            senders,
-                                        )
-                                        .await;
-                                    }
-                                    inflight_ref.store(false, Ordering::SeqCst);
-                                });
-                            }
                         } else {
-                            turn_gen.fetch_add(1, Ordering::SeqCst);
                             asr_stab.reset();
-                            last_tr_words = 0;
                             let norm_final = normalize_vi_caps(&ev.text);
                             let tails = clause_committer.on_final(&norm_final);
                             for tail in tails {
@@ -2760,14 +2704,13 @@ impl AppState {
                                 }
                             }
                         }
-                    }
-                }
-                drop(off_commit_tx);
+                    },
+                );
             })?;
 
         let mut s = self.settings.write().await;
         s.running = true;
-        s.asr_model = asr_model;
+        s.asr_model = effective_asr_model;
         s.mt_mode = mt_mode;
         s.source_lang = source_lang;
         s.target_lang = target_lang;
@@ -2896,8 +2839,7 @@ mod e2e_tests {
     use std::time::{Duration, Instant};
 
     fn load_wav_16k_f32(path: &str) -> Vec<f32> {
-        let wave = sherpa_onnx::Wave::read(path).expect("read wav");
-        wave.samples().to_vec()
+        crate::asr::read_wav_16k_mono(std::path::Path::new(path)).expect("read wav")
     }
 
     async fn run_google_grpc_wav(

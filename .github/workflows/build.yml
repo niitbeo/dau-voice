@@ -18,7 +18,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-cpu-static-crt-v2
+          key: windows-cpu-static-crt-v3-tinyasr
       - name: Configure Static CRT CMake Toolchain & LLVM
         shell: pwsh
         run: |
@@ -84,7 +84,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows2022-vulkan-ninja-v2
+          key: windows2022-vulkan-ninja-v3-tinyasr
       - uses: ilammy/msvc-dev-cmd@v1.13.0
       - name: Configure Static CRT CMake Toolchain, Ninja & LLVM
         shell: pwsh
@@ -112,8 +112,6 @@ jobs:
           "VULKAN_SDK=$sdkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "$sdkRoot\Bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           Write-Host "Vulkan SDK $ver ready."
-      - name: Pre-build shared dependencies (sherpa-onnx via MSBuild)
-        run: cargo build --release
       - name: Build release binary (Windows x64 Vulkan GPU via Ninja)
         env:
           CMAKE_GENERATOR: "Ninja"
