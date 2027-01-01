@@ -222,8 +222,9 @@ const LAG: f64 = 0.32;
 /// Ends a sentence: . ? ! … (Khmer ។, Persian ؟) or one of the language's own ends from the model file
 /// ("lang.K.ends", Chinese 。？！), optionally followed by a closing quote.
 pub fn is_end(w: &str, lang: &LangInfo) -> bool {
-    let w = w.strip_suffix(['"', '»']).unwrap_or(w);
-    w.ends_with(['.', '?', '!', '…', '។', '؟']) || w.chars().next_back().is_some_and(|c| lang.ends.contains(c))
+    let w = w.strip_suffix(['"', '»', '」', '』', '”']).unwrap_or(w);
+    w.ends_with(['.', '?', '!', '…', '។', '؟', '。', '？', '！'])
+        || w.chars().next_back().is_some_and(|c| lang.ends.contains(c))
 }
 
 /// The full stop a sentence gets when the model wrote none (the language's, from the model file).

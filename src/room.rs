@@ -759,9 +759,13 @@ impl AppState {
                 .into_iter()
                 .rev()
                 .collect();
+            // Only include same-source-language entries in Pass-1 context so flipping directions
+            // (e.g. ES->VI followed by VI->ES, or EN->VI followed by VI->EN) NEVER injects target-lang
+            // text into the prompt context for Hy-MT3 to echo!
             let bilingual = hist
                 .iter()
                 .rev()
+                .filter(|h| h.source_lang == src_lang)
                 .take(2)
                 .map(|h| {
                     let prev_s = h
@@ -2584,7 +2588,6 @@ impl AppState {
             .name("auravoice-asr".into())
             .spawn(move || {
                 let mut asr_stab = PrefixStabilizer::new(120);
-                let mut clause_committer = ClauseCommitter::new_offline_fast();
                 let state_rms = state_bg.clone();
 
                 run_tinyasr_live_loop(
@@ -2601,7 +2604,6 @@ impl AppState {
                     move |ev| {
                         if ev.auto_switched {
                             asr_stab.reset();
-                            clause_committer = ClauseCommitter::new_offline_fast();
                             let st_sw = state_bg.clone();
                             let det_lang = ev.detected_lang.clone();
                             let eng_name = ev.engine_name.clone();
@@ -2630,70 +2632,48 @@ impl AppState {
                         }
 
                         if !ev.is_final {
+                            // Stream calm live preview while letting TinyASR's full-context beam=4
+                            // sentence-end redecode produce the high-accuracy final commit!
                             let norm = normalize_vi_caps(&ev.text);
                             let stab = asr_stab.update(&norm);
-                            if !stab.should_emit {
+                            if !stab.should_emit || stab.full.is_empty() {
                                 return;
                             }
-                            let eff_conf = if !ev.open_text.is_empty()
-                                && ev.open_text.split_whitespace().count()
-                                    >= stab.confirmed.split_whitespace().count()
-                            {
+                            let eff_conf = if !ev.open_text.is_empty() {
                                 normalize_vi_caps(&ev.open_text)
                             } else {
                                 stab.confirmed.clone()
                             };
-                            let eff_tent = if eff_conf == normalize_vi_caps(&ev.open_text)
-                                && !ev.open_text.is_empty()
-                            {
+                            let eff_tent = if !ev.open_text.is_empty() {
                                 normalize_vi_caps(&ev.tail_text)
                             } else {
                                 stab.tentative.clone()
                             };
-                            let step = clause_committer.on_partial(&eff_conf, &eff_tent);
-                            if !step.to_commit.is_empty() {
-                                for clause in step.to_commit {
-                                    if off_commit_tx
-                                        .try_send((
-                                            clause,
-                                            ev.detected_lang.clone(),
-                                            tgt_l_off.clone(),
-                                            ev.asr_ms,
-                                        ))
-                                        .is_err()
-                                    {
-                                        tracing::warn!("Offline ASR commit queue saturated (48) — skipped stale clause");
-                                    }
-                                }
-                            }
-                            if !step.rem_full.is_empty() {
-                                let partial_msg = serde_json::json!({
-                                    "type": "asr_partial",
-                                    "text": step.rem_full,
-                                    "confirmed": step.rem_confirmed,
-                                    "tentative": step.rem_tentative,
-                                    "detected_lang": ev.detected_lang,
-                                    "asr_ms": ev.asr_ms,
-                                    "engine_name": ev.engine_name,
-                                })
-                                .to_string();
-                                let _ = state_bg.studio_tx.send(partial_msg.clone());
-                                let aud_txs: Vec<mpsc::Sender<String>> = {
-                                    let guard = state_bg.audience_clients.blocking_read();
-                                    guard.values().map(|c| c.tx.clone()).collect()
-                                };
-                                for tx in aud_txs {
-                                    let _ = tx.try_send(partial_msg.clone());
-                                }
+                            let partial_msg = serde_json::json!({
+                                "type": "asr_partial",
+                                "text": stab.full,
+                                "confirmed": eff_conf,
+                                "tentative": eff_tent,
+                                "detected_lang": ev.detected_lang,
+                                "asr_ms": ev.asr_ms,
+                                "engine_name": ev.engine_name,
+                            })
+                            .to_string();
+                            let _ = state_bg.studio_tx.send(partial_msg.clone());
+                            let aud_txs: Vec<mpsc::Sender<String>> = {
+                                let guard = state_bg.audience_clients.blocking_read();
+                                guard.values().map(|c| c.tx.clone()).collect()
+                            };
+                            for tx in aud_txs {
+                                let _ = tx.try_send(partial_msg.clone());
                             }
                         } else {
                             asr_stab.reset();
                             let norm_final = normalize_vi_caps(&ev.text);
-                            let tails = clause_committer.on_final(&norm_final);
-                            for tail in tails {
+                            if !norm_final.trim().is_empty() {
                                 if off_commit_tx
                                     .try_send((
-                                        tail,
+                                        norm_final,
                                         ev.detected_lang.clone(),
                                         tgt_l_off.clone(),
                                         ev.asr_ms,

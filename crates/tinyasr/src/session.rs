@@ -39,8 +39,8 @@ const ONSET: usize = 5;
 const HEARD: usize = 10;
 /// Audio a re-decode must have heard after a sentence end it writes before that sentence is frozen (s).
 const SURE: f64 = 1.5;
-/// Re-decoded length that forces a cut at the longest pause.
-pub(crate) const CAP: i64 = 20 * SR;
+/// Re-decoded length that forces a cut at the longest pause (14s keeps conference subtitles snappy).
+pub(crate) const CAP: i64 = 14 * SR;
 /// Silence after the audio of a full pass (the model writes the last word only once it has heard some).
 pub(crate) const TAIL: usize = 12800;
 

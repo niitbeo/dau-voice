@@ -481,6 +481,62 @@ const MULTILINGUAL_CONFERENCE_TERMS: &[MultiLangTerm] = &[
         ko: "건축유산",
     },
     MultiLangTerm {
+        vi: "sở hữu trí tuệ",
+        en: "intellectual property (IP)",
+        zh: "知识产权",
+        fr: "propriété intellectuelle",
+        ja: "知的財産",
+        ko: "지식재산권",
+    },
+    MultiLangTerm {
+        vi: "giá trị hiện tại ròng",
+        en: "Net Present Value (NPV)",
+        zh: "净现值",
+        fr: "valeur actuelle nette",
+        ja: "正味現在価値",
+        ko: "순현재가치",
+    },
+    MultiLangTerm {
+        vi: "điều khoản bất khả kháng",
+        en: "force majeure clause",
+        zh: "不可抗力条款",
+        fr: "clause de force majeure",
+        ja: "不可抗力条項",
+        ko: "불가항력 조항",
+    },
+    MultiLangTerm {
+        vi: "quá khớp",
+        en: "overfitting",
+        zh: "过拟合",
+        fr: "surapprentissage",
+        ja: "過学習",
+        ko: "과적합",
+    },
+    MultiLangTerm {
+        vi: "lượng tử hóa mô hình",
+        en: "model quantization",
+        zh: "模型量化",
+        fr: "quantification de modèle",
+        ja: "モデル量子化",
+        ko: "모델 양자화",
+    },
+    MultiLangTerm {
+        vi: "học tăng cường",
+        en: "reinforcement learning",
+        zh: "强化学习",
+        fr: "apprentissage par renforcement",
+        ja: "強化学習",
+        ko: "강화 학습",
+    },
+    MultiLangTerm {
+        vi: "lan truyền ngược",
+        en: "backpropagation",
+        zh: "反向传播",
+        fr: "rétropropagation",
+        ja: "誤差逆伝播",
+        ko: "역전파",
+    },
+    MultiLangTerm {
         vi: "mật độ xây dựng",
         en: "building coverage ratio (BCR)",
         zh: "建筑密度",
@@ -1885,11 +1941,14 @@ impl SessionBrain {
                     candidates.push((vi_term.to_string(), en_term.to_string()));
                 }
             } else if src_lang == "vie_Latn" {
-                // For KO/JA/ZH/FR/DE targets: provide the international English concept anchor
-                // only for acronyms / exact proper terms to guide Hy-MT3 without forcing English prose
-                if contains_whole(&low, &vi_low)
+                // For KO/JA/ZH/FR/DE/ES/IT/PT targets: ONLY pass pure all-caps international acronyms
+                // (never English phrases like "Net Present Value (NPV)" which leak English into Chinese/Korean!)
+                let is_pure_acronym = en_term.len() >= 2
+                    && en_term.chars().any(|c| c.is_ascii_uppercase())
+                    && en_term.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-');
+                if is_pure_acronym
+                    && contains_whole(&low, &vi_low)
                     && !covered_sources.iter().any(|c| c.contains(&vi_low))
-                    && (en_term.contains('(') || en_term.chars().all(|c| c.is_uppercase() || !c.is_alphabetic()))
                 {
                     covered_sources.push(vi_low);
                     candidates.push((vi_term.to_string(), en_term.to_string()));
@@ -2872,5 +2931,20 @@ mod tests {
             normalize_vi_caps(tiny_ai),
             "Công nghệ AI giúp mô phỏng vi khí hậu và thông gió đối lưu chéo tại Đà Nẵng."
         );
+    }
+
+    #[test]
+    fn test_multilingual_glossary_uses_native_zh_ko_without_english_leaks() {
+        let brain = SessionBrain::default();
+        let law = "Hợp đồng quy định rõ điều khoản bất khả kháng, quyền sở hữu trí tuệ và giá trị hiện tại ròng.";
+        let (zh_pairs, _) = brain.match_academic_terms(law, "vie_Latn", "zho_Hans");
+        assert!(zh_pairs.iter().any(|(_, t)| t == "知识产权"), "got {zh_pairs:?}");
+        assert!(zh_pairs.iter().any(|(_, t)| t == "净现值"), "got {zh_pairs:?}");
+        assert!(!zh_pairs.iter().any(|(_, t)| t.contains("Net Present Value")), "English leaked into ZH: {zh_pairs:?}");
+
+        let ai = "Để tránh hiện tượng quá khớp, nhóm nghiên cứu áp dụng lượng tử hóa mô hình trong mạng học tăng cường.";
+        let (ko_pairs, _) = brain.match_academic_terms(ai, "vie_Latn", "kor_Hang");
+        assert!(ko_pairs.iter().any(|(_, t)| t == "과적합"), "got {ko_pairs:?}");
+        assert!(ko_pairs.iter().any(|(_, t)| t == "강화 학습"), "got {ko_pairs:?}");
     }
 }

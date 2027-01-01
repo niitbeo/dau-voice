@@ -11,7 +11,7 @@
 [![TinyASR](https://img.shields.io/badge/ASR-Telegram%20TinyASR%20(Apache--2.0)-0EA5E9)](crates/tinyasr)
 [![Tauri v2](https://img.shields.io/badge/Desktop-Tauri%20v2%20%2B%20System%20Tray-24C8DB?logo=tauri)](https://tauri.app/)
 [![Vulkan GPU](https://img.shields.io/badge/Inference-Vulkan%20%7C%20Metal%20%7C%20CPU-7C3AED)](#tối-ưu-phần-cứng--hiệu-năng)
-[![Downloads](https://img.shields.io/badge/Windows%20Installer-v2.0.0%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
+[![Downloads](https://img.shields.io/badge/Windows%20Installer-v2.0.1%20(GPU%20%2B%20CPU)-4F46E5)](https://github.com/niitbeo/dau-voice/releases/latest)
 
 [Tải bản cài đặt Windows (.exe)](https://github.com/niitbeo/dau-voice/releases/latest) · [Tính năng mới v2.0](#-có-gì-mới-ở-dau-voice-v200) · [Giao diện thực tế](#-giao-diện-thực-tế) · [So sánh Model](#-so-sánh-model-v20-tinyasr-vs-v118-đo-thực-tế) · [Kho Model 1-Click](#-bộ-model-ai-offline-6-ngôn-ngữ-chính-v20) · [Cài đặt & Biên dịch](#-hướng-dẫn-cài-đặt--triển-khai)
 
@@ -200,7 +200,7 @@ Kiểm thử thực tế trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050
 | Nạp lạnh bộ nghe `TinyASR` / `TinyLID` | `TinyLID`: **`28 ms`** · `TinyASR`: **`218 – 365 ms`** (CPU thuần, 0 VRAM) |
 | Tốc độ nhận giọng `TinyASR` (6 ngôn ngữ) | **`31,6×` thời gian thực** trên 4 luồng CPU (`0%` tải GPU) |
 | Độ trễ dịch Offline **Vulkan GPU** (`Hy-MT3 Q4_K_M`) | **`0,6 – 1,6s/câu`** (`25,9 – 41,8 tok/s`, VRAM `2,68 GB`) |
-| Kiểm thử đơn vị (Unit tests) | **`48 / 48` PASS**, **0 cảnh báo biên dịch** |
+| Kiểm thử đơn vị (Unit tests) | **`49 / 49` PASS**, **0 cảnh báo biên dịch** |
 | Tải đồng thời **100 điện thoại WebSocket** | Kết nối trong **`96 ms`**, phát phụ đề đủ 100 máy trong **`552 ms`**, đúng **3 lượt dịch** |
 
 ---
@@ -213,8 +213,8 @@ Kiểm thử thực tế trên **Intel i7-10700K · 16 GB RAM · NVIDIA GTX 1050
 
 | Phiên bản | File cài đặt | Dung lượng | Dùng cho máy nào? |
 |---|---|---:|---|
-| **GPU Vulkan** | **`DAU-Voice-2.0.0-x64-setup.exe`** | **10,40 MB** | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `0,6–1,6s/câu`). |
-| **CPU-Universal** | **`DAU-Voice-2.0.0-x64-CPU-setup.exe`** | **5,77 MB** | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không bao giờ báo thiếu driver). |
+| **GPU Vulkan** | **`DAU-Voice-2.0.1-x64-setup.exe`** | **10,40 MB** | Máy có card rời NVIDIA/AMD hoặc Intel Iris Xe (dịch Offline `0,6–1,6s/câu`). |
+| **CPU-Universal** | **`DAU-Voice-2.0.1-x64-CPU-setup.exe`** | **5,77 MB** | **Mọi laptop / PC hội trường không có card rời** (0 `vulkan-1.dll`, không bao giờ báo thiếu driver). |
 
 2. Chạy bộ cài → `Next` → `Install` (không cần quyền Admin, mất ~5 giây).
 3. Chạy 1 lần file **`Mo-Cong-QR-Firewall.bat`** (quyền Admin) để Windows Firewall mở cổng `18888` cho điện thoại quét QR trong mạng Wi-Fi LAN.
@@ -252,7 +252,7 @@ cargo build --release
 ./target/release/auravoice-rs --port 18888
 ```
 
-#### Chạy bộ Unit Test (48 tests)
+#### Chạy bộ Unit Test (49 tests)
 ```powershell
 cargo test --release
 ```
@@ -264,7 +264,7 @@ cd desktop-tauri
 npm install
 npx tauri build --bundles nsis
 ```
-File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_2.0.0_x64-setup.exe`.
+File cài đặt được xuất tại `desktop-tauri/src-tauri/target/release/bundle/nsis/DAU Voice_2.0.1_x64-setup.exe`.
 
 ### Chia sẻ ra Internet cho các phòng khác (Cloudflare Tunnel)
 ```powershell

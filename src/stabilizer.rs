@@ -581,6 +581,7 @@ impl ClauseCommitter {
     /// Vietnamese is monosyllabic (~1.6 VI syllables per EN word), so 20–33 VI syllables = ~14–20 EN words (2 crisp lines).
     /// Keeps normal conference sentences 100% intact while slicing nonstop fast YouTube monologues (>= 34 syllables)
     /// into calm 18–30 syllable (2–3 line) thoughts at natural connectors!
+    #[allow(dead_code)]
     pub fn new_offline_fast() -> Self {
         Self {
             committed_words: 0,
