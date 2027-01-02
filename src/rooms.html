@@ -215,7 +215,8 @@
       <div class="field">
         <label for="srcLang">Ngôn ngữ nói</label>
         <select id="srcLang">
-          <option value="vie_Latn" selected>Tiếng Việt</option>
+          <option value="auto" selected>Tự động nhận diện (Đa NN)</option>
+          <option value="vie_Latn">Tiếng Việt</option>
           <option value="eng_Latn">Tiếng Anh</option>
           <option value="jpn_Jpan">Tiếng Nhật</option>
           <option value="kor_Hang">Tiếng Hàn</option>
@@ -243,7 +244,7 @@
         </select>
       </div>
       <div class="field">
-        <label for="roomPin">Mã PIN chủ tọa (tùy chọn)</label>
+        <label for="roomPin" style="white-space:nowrap">Mã PIN (tùy chọn)</label>
         <input id="roomPin" type="password" placeholder="VD: 2026" maxlength="20" autocomplete="off" />
       </div>
       <button type="submit" class="btn btn-primary" style="height:38px">Tạo &amp; Vào phòng</button>
@@ -261,9 +262,11 @@
 
 <script>
 const LANG_NAMES = {
+  auto: 'Tự nhận diện',
   vie_Latn: 'Việt', eng_Latn: 'Anh', jpn_Jpan: 'Nhật', kor_Hang: 'Hàn',
   zho_Hans: 'Trung (Giản)', zho_Hant: 'Trung (Phồn)', fra_Latn: 'Pháp',
-  deu_Latn: 'Đức', tha_Thai: 'Thái', rus_Cyrl: 'Nga', spa_Latn: 'Tây Ban Nha',
+  deu_Latn: 'Đức', spa_Latn: 'Tây Ban Nha', ita_Latn: 'Ý', por_Latn: 'Bồ Đào Nha',
+  tha_Thai: 'Thái', rus_Cyrl: 'Nga',
 };
 
 function esc(s) {
@@ -392,7 +395,7 @@ async function loadRooms() {
 }
 
 // Delegated event listener prevents inline JS string interpolation XSS on room names
-document.getElementById('roomList').addEventListener('click', (ev) => {
+document.getElementById('roomsGrid').addEventListener('click', (ev) => {
   const btn = ev.target.closest('button[data-action]');
   if (!btn) return;
   const action = btn.dataset.action;

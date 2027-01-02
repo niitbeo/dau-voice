@@ -1767,7 +1767,17 @@ async fn handle_audience_ws(socket: WebSocket, state: Arc<AppState>, init_lang: 
     .to_string();
     let _ = sender.send(Message::Text(room_info.into())).await;
 
-    // Backfill last 8 entries for chosen language (drop read guard BEFORE awaiting!)
+    // Spawn outbound writer FIRST so live subtitles and pings stream at 0ms latency even while
+    // history backfill translates recent sentences for a late-joining guest language!
+    let send_task = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if sender.send(Message::Text(msg.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // Non-blocking background history backfill for chosen language
     let init_tx = {
         state
             .audience_clients
@@ -1777,16 +1787,12 @@ async fn handle_audience_ws(socket: WebSocket, state: Arc<AppState>, init_lang: 
             .map(|c| c.tx.clone())
     };
     if let Some(client_tx) = init_tx {
-        state.backfill_client(&client_tx, &init_lang).await;
+        let st_bf = state.clone();
+        let lang_bf = init_lang.clone();
+        tokio::spawn(async move {
+            st_bf.backfill_client(&client_tx, &lang_bf).await;
+        });
     }
-
-    let send_task = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if sender.send(Message::Text(msg.into())).await.is_err() {
-                break;
-            }
-        }
-    });
 
     // 75s zombie-client timeout (3× mobile 25s ping interval): automatically evicts phones that
     // locked screen or left the auditorium so Cloud MT / GPU never translates for abandoned languages!
@@ -1836,7 +1842,11 @@ async fn handle_audience_ws(socket: WebSocket, state: Arc<AppState>, init_lang: 
                                     .map(|c| c.tx.clone())
                             };
                             if let Some(client_tx) = lang_tx {
-                                state.backfill_client(&client_tx, &new_l).await;
+                                let st_bf = state.clone();
+                                let lang_bf = new_l.clone();
+                                tokio::spawn(async move {
+                                    st_bf.backfill_client(&client_tx, &lang_bf).await;
+                                });
                             }
                         }
                     }
@@ -2129,5 +2139,24 @@ mod tests {
         assert!(is_allowed_direct_local_host("192.168.1.15:18888", "192.168.1.15"));
         assert!(!is_allowed_direct_local_host("attacker.evil.com:18888", "192.168.1.15"));
         assert!(!is_allowed_direct_local_host("127.0.0.1.evil.com:18888", "192.168.1.15"));
+    }
+
+    #[test]
+    fn test_embedded_html_views_integrity() {
+        for (name, html) in [
+            ("studio", STUDIO_HTML),
+            ("overlay", OVERLAY_HTML),
+            ("audience", AUDIENCE_HTML),
+            ("rooms", ROOMS_HTML),
+        ] {
+            assert!(
+                html.contains("/favicon.svg"),
+                "{name} HTML should reference /favicon.svg"
+            );
+        }
+        assert!(ROOMS_HTML.contains("id=\"roomsGrid\""));
+        assert!(ROOMS_HTML.contains("getElementById('roomsGrid')"));
+        assert!(!ROOMS_HTML.contains("getElementById('roomList')"));
+        assert!(AUDIENCE_HTML.contains("mobile-web-app-capable"));
     }
 }

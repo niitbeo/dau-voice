@@ -1808,7 +1808,7 @@ impl AppState {
             .collect();
 
         let total_entries = entries.len();
-        let allow_offline_from = total_entries.saturating_sub(2);
+        let allow_offline_from = total_entries.saturating_sub(3);
         let mut offline_translated = 0usize;
         let cur_mt = self.settings.read().await.mt_mode.clone();
         let is_offline_mode = Self::is_offline_mt_mode(&cur_mt);
@@ -1824,10 +1824,10 @@ impl AppState {
                 .clone()
                 .unwrap_or_else(|| e.source_text.clone());
 
-            let tr = if eff_lang == e.target_lang {
-                e.translation.clone()
+            let (tr, actual_lang) = if eff_lang == e.target_lang {
+                (e.translation.clone(), eff_lang.clone())
             } else {
-                let allow_local = idx >= allow_offline_from && offline_translated < 2;
+                let allow_local = idx >= allow_offline_from && offline_translated < 3;
                 let had_cached = self
                     .audience_cache
                     .read()
@@ -1846,7 +1846,10 @@ impl AppState {
                 if !had_cached && allow_local && res.is_some() {
                     offline_translated += 1;
                 }
-                res.unwrap_or_else(|| e.translation.clone())
+                match res {
+                    Some(t) => (t, eff_lang.clone()),
+                    None => (e.translation.clone(), e.target_lang.clone()),
+                }
             };
 
             items.push(serde_json::json!({
@@ -1855,7 +1858,7 @@ impl AppState {
                 "source_text": effective_src,
                 "translation": tr,
                 "source_lang": e.source_lang,
-                "target_lang": eff_lang,
+                "target_lang": actual_lang,
                 "mt_ms": e.mt_ms,
                 "backend": e.backend,
                 "is_refined": e.is_refined && e.refine_changed,

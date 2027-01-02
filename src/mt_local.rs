@@ -36,10 +36,10 @@ impl MtPriority {
     fn cap(self) -> usize {
         match self {
             Self::Pass1 => 16,
-            Self::Fanout => 6,  // Drop stale multi-lang fanout backlog on slow GPUs to keep mobile live!
+            Self::Fanout => 24, // Support 4-5 rapid consecutive sentences across 5+ QR audience languages without dropping subtitles
             Self::Pass2 => 8,
             Self::Preview => 1, // Always keep only the latest preview
-            Self::Backfill => 6,
+            Self::Backfill => 12,
         }
     }
 }

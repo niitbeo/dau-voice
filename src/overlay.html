@@ -127,7 +127,10 @@
     padding: 3.5vh 3.5vw !important;
   }
   body.safe-tv .qr-dock { right: 3.5vw; bottom: 3.5vh; }
-  body.safe-tv .qr-dock.pos-tr { top: 3.5vh; bottom: auto; }
+  body.safe-tv .qr-dock.pos-tr { top: max(70px, calc(54px + 2vh)); right: 3.5vw; bottom: auto; }
+  body.safe-tv.has-banner .qr-dock.pos-tr { top: max(116px, calc(100px + 2vh)); }
+  body.safe-tv.present .qr-dock.pos-tr { top: 3.5vh; right: 3.5vw; bottom: auto; }
+  body.safe-tv.present.has-banner .qr-dock.pos-tr { top: calc(3.5vh + 48px); }
   @media (max-width: 1180px) { .brand-mini { display: none; } }
 
   /* ==================== CRISP TOP HEADER BAR ==================== */
@@ -1980,7 +1983,10 @@ function updateLangHeaders(settings) {
   const t = langLabel(settings.target_lang);
   document.getElementById('ft-src-lang').textContent = s;
   document.getElementById('ft-tgt-lang').textContent = t;
-  document.getElementById('sp-src-lang').textContent = `(${s})`;
+  document.getElementById('sp-src-lang').textContent =
+    (settings.source_lang === 'auto' && overlayDetectedLang)
+      ? `· Tự nhận diện: ${langLabel(overlayDetectedLang)}`
+      : `(${s})`;
   document.getElementById('sp-tgt-lang').textContent = `(${t})`;
   document.getElementById('pair-label').textContent = `· ${s} → ${t}`;
   const ltPair = document.getElementById('lt-pair');
