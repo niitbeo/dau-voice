@@ -390,6 +390,7 @@ pub fn run_tinyasr_live_loop<F>(
     models: DiscoveredModels,
     start_nllb_lang: String,
     auto_lid: bool,
+    live_source_lang: Arc<std::sync::RwLock<String>>,
     pcm_rx: std::sync::mpsc::Receiver<Vec<f32>>,
     hw_shared: Arc<std::sync::RwLock<Vec<String>>>,
     hw_ver_shared: Arc<std::sync::atomic::AtomicU64>,
@@ -401,7 +402,8 @@ pub fn run_tinyasr_live_loop<F>(
     let Some(vad_path) = models.tinyasr_vad.clone() else {
         return;
     };
-    let lid_model = if auto_lid {
+    let mut cur_auto_lid = auto_lid;
+    let mut lid_model = if cur_auto_lid {
         models
             .tinyasr_lid
             .as_ref()
@@ -532,7 +534,7 @@ pub fn run_tinyasr_live_loop<F>(
             }
         };
 
-        let engine_name = tinyasr_display_name(&cur_nllb, auto_lid);
+        let mut engine_name = tinyasr_display_name(&cur_nllb, cur_auto_lid);
         let mut applied_hw_ver = u64::MAX;
 
         // Apply conference hotwords immediately BEFORE replaying any buffered audio!
@@ -557,60 +559,18 @@ pub fn run_tinyasr_live_loop<F>(
         };
         apply_hotwords(&mut session, &mut applied_hw_ver);
 
-        // Helper closure to emit TinyASR Session events cleanly
-        let mut emit_session_events = |evs: Vec<tinyasr::Event>, push_ms: f64| {
-            for ev in evs {
-                match ev {
-                    tinyasr::Event::Partial { open, tail } => {
-                        let open_s = words_to_string(&open);
-                        let tail_s = words_to_string(&tail);
-                        let full = match (open_s.is_empty(), tail_s.is_empty()) {
-                            (true, true) => String::new(),
-                            (false, true) => open_s.clone(),
-                            (true, false) => tail_s.clone(),
-                            (false, false) => format!("{open_s} {tail_s}"),
-                        };
-                        if !full.is_empty() && !is_spurious_asr_noise(&full) {
-                            on_event(AsrEvent {
-                                text: full,
-                                open_text: open_s,
-                                tail_text: tail_s,
-                                is_final: false,
-                                detected_lang: cur_nllb.clone(),
-                                asr_ms: push_ms,
-                                engine_name: engine_name.clone(),
-                                auto_switched: false,
-                                lid_confidence: 1.0,
-                            });
-                        }
-                    }
-                    tinyasr::Event::Commit(ws) | tinyasr::Event::Replace(ws) => {
-                        let txt = words_to_string(&ws);
-                        if !is_spurious_asr_noise(&txt) {
-                            on_event(AsrEvent {
-                                text: txt,
-                                open_text: String::new(),
-                                tail_text: String::new(),
-                                is_final: true,
-                                detected_lang: cur_nllb.clone(),
-                                asr_ms: push_ms,
-                                engine_name: engine_name.clone(),
-                                auto_switched: false,
-                                lid_confidence: 1.0,
-                            });
-                        }
-                    }
-                    tinyasr::Event::Eou { .. } => {}
-                }
-            }
-        };
-
         // Replay opening/switch buffered audio into the newly loaded language session so ZERO words are lost!
         if !pending_replay.is_empty() {
             let replay = std::mem::take(&mut pending_replay);
             let t_rep = Instant::now();
             let evs = session.push(&replay);
-            emit_session_events(evs, t_rep.elapsed().as_secs_f64() * 1000.0);
+            emit_tinyasr_events(
+                evs,
+                t_rep.elapsed().as_secs_f64() * 1000.0,
+                &cur_nllb,
+                &engine_name,
+                &mut on_event,
+            );
         }
 
         loop {
@@ -659,60 +619,131 @@ pub fn run_tinyasr_live_loop<F>(
                     // Flush trailing spoken sentence cleanly before exiting
                     let t_fin = Instant::now();
                     let evs = session.finish();
-                    emit_session_events(evs, t_fin.elapsed().as_secs_f64() * 1000.0);
+                    emit_tinyasr_events(
+                        evs,
+                        t_fin.elapsed().as_secs_f64() * 1000.0,
+                        &cur_nllb,
+                        &engine_name,
+                        &mut on_event,
+                    );
                     break 'lang_switch;
                 }
             };
 
             apply_hotwords(&mut session, &mut applied_hw_ver);
 
+            // Support mid-session hot-switching of Ngôn ngữ nói (auto <-> specific language or ⇄ swap)
+            if let Some(desired) = live_source_lang.read().ok().map(|g| g.clone()) {
+                if desired == "auto" {
+                    if !cur_auto_lid {
+                        cur_auto_lid = true;
+                        if lid_model.is_none() {
+                            lid_model = models
+                                .tinyasr_lid
+                                .as_ref()
+                                .and_then(|p| pool.get_or_load_lid(p, &vad_path).ok());
+                        }
+                        lid_buf.clear();
+                        lid_voiced_samples = 0;
+                        lid_candidate = None;
+                        engine_name = tinyasr_display_name(&cur_nllb, true);
+                    }
+                } else {
+                    if cur_auto_lid {
+                        cur_auto_lid = false;
+                        lid_buf.clear();
+                        lid_voiced_samples = 0;
+                        lid_candidate = None;
+                        engine_name = tinyasr_display_name(&cur_nllb, false);
+                    }
+                    if desired != cur_nllb && models.tinyasr_for_lang(&desired).is_some() {
+                        tracing::info!(
+                            "TinyASR hot-switched spoken language by user: {} -> {}",
+                            cur_nllb,
+                            desired
+                        );
+                        let t_fin = Instant::now();
+                        let evs = session.finish();
+                        emit_tinyasr_events(
+                            evs,
+                            t_fin.elapsed().as_secs_f64() * 1000.0,
+                            &cur_nllb,
+                            &engine_name,
+                            &mut on_event,
+                        );
+                        cur_nllb = desired;
+                        pending_replay.clear();
+                        let new_name = tinyasr_display_name(&cur_nllb, false);
+                        on_event(AsrEvent {
+                            text: String::new(),
+                            open_text: String::new(),
+                            tail_text: String::new(),
+                            is_final: false,
+                            detected_lang: cur_nllb.clone(),
+                            asr_ms: 0.0,
+                            engine_name: new_name,
+                            auto_switched: true,
+                            lid_confidence: 1.0,
+                        });
+                        continue 'lang_switch;
+                    }
+                }
+            }
+
             // Optional 78-language auto-LID check after ~1.6s of voiced speech
-            if let Some(ref lid) = lid_model {
-                if lid_voiced_samples >= 24_000
-                    && lid_buf.len() >= 24_000
-                    && last_lid_check.elapsed().as_millis() >= 1400
-                {
-                    last_lid_check = Instant::now();
-                    lid_voiced_samples = 0;
-                    if let Some((det_short, prob)) = lid.detect(&lid_buf, &installed_lid_codes) {
-                        let det_nllb = map_tinyasr_to_nllb(&det_short);
-                        if det_nllb != cur_nllb && models.tinyasr_for_lang(&det_nllb).is_some() {
-                            let confirmed = prob >= 0.76
-                                || (prob >= 0.60
-                                    && lid_candidate.as_deref() == Some(det_nllb.as_str()));
-                            if confirmed {
-                                tracing::info!(
-                                    "TinyLID auto-switched spoken language: {} -> {} (p={:.3}, replay={:.2}s)",
-                                    cur_nllb,
-                                    det_nllb,
-                                    prob,
-                                    lid_buf.len() as f32 / 16000.0
-                                );
-                                // Discard uncommitted wrong-language partial (do NOT call session.finish()
-                                // which would emit cross-language gibberish!) and replay lid_buf into the
-                                // newly loaded language session so opening words are captured cleanly!
-                                pending_replay = std::mem::take(&mut lid_buf);
-                                cur_nllb = det_nllb;
+            if cur_auto_lid {
+                if let Some(ref lid) = lid_model {
+                    if lid_voiced_samples >= 24_000
+                        && lid_buf.len() >= 24_000
+                        && last_lid_check.elapsed().as_millis() >= 1400
+                    {
+                        last_lid_check = Instant::now();
+                        lid_voiced_samples = 0;
+                        if let Some((det_short, prob)) = lid.detect(&lid_buf, &installed_lid_codes)
+                        {
+                            let det_nllb = map_tinyasr_to_nllb(&det_short);
+                            if det_nllb != cur_nllb && models.tinyasr_for_lang(&det_nllb).is_some()
+                            {
+                                // Require >= 0.86 for instant single-window flip (prevents noisy TV
+                                // intro jingles from triggering a 1-frame Chinese draft flicker),
+                                // or >= 0.62 confirmed on two consecutive windows (~2.8s).
+                                let confirmed = prob >= 0.86
+                                    || (prob >= 0.62
+                                        && lid_candidate.as_deref() == Some(det_nllb.as_str()));
+                                if confirmed {
+                                    tracing::info!(
+                                        "TinyLID auto-switched spoken language: {} -> {} (p={:.3}, replay={:.2}s)",
+                                        cur_nllb,
+                                        det_nllb,
+                                        prob,
+                                        lid_buf.len() as f32 / 16000.0
+                                    );
+                                    // Discard uncommitted wrong-language partial (do NOT call session.finish()
+                                    // which would emit cross-language gibberish!) and replay lid_buf into the
+                                    // newly loaded language session so opening words are captured cleanly!
+                                    pending_replay = std::mem::take(&mut lid_buf);
+                                    cur_nllb = det_nllb;
+                                    lid_candidate = None;
+                                    reset_lid_on_next_voice = false;
+                                    let new_name = tinyasr_display_name(&cur_nllb, true);
+                                    on_event(AsrEvent {
+                                        text: String::new(),
+                                        open_text: String::new(),
+                                        tail_text: String::new(),
+                                        is_final: false,
+                                        detected_lang: cur_nllb.clone(),
+                                        asr_ms: 0.0,
+                                        engine_name: new_name,
+                                        auto_switched: true,
+                                        lid_confidence: prob,
+                                    });
+                                    continue 'lang_switch;
+                                } else if prob >= 0.62 {
+                                    lid_candidate = Some(det_nllb);
+                                }
+                            } else {
                                 lid_candidate = None;
-                                reset_lid_on_next_voice = false;
-                                let new_name = tinyasr_display_name(&cur_nllb, true);
-                                on_event(AsrEvent {
-                                    text: String::new(),
-                                    open_text: String::new(),
-                                    tail_text: String::new(),
-                                    is_final: false,
-                                    detected_lang: cur_nllb.clone(),
-                                    asr_ms: 0.0,
-                                    engine_name: new_name,
-                                    auto_switched: true,
-                                    lid_confidence: prob,
-                                });
-                                continue 'lang_switch;
-                            } else if prob >= 0.60 {
-                                lid_candidate = Some(det_nllb);
                             }
-                        } else {
-                            lid_candidate = None;
                         }
                     }
                 }
@@ -720,7 +751,66 @@ pub fn run_tinyasr_live_loop<F>(
 
             let t0 = Instant::now();
             let evs = session.push(&chunk);
-            emit_session_events(evs, t0.elapsed().as_secs_f64() * 1000.0);
+            emit_tinyasr_events(
+                evs,
+                t0.elapsed().as_secs_f64() * 1000.0,
+                &cur_nllb,
+                &engine_name,
+                &mut on_event,
+            );
+        }
+    }
+}
+
+fn emit_tinyasr_events<F: FnMut(AsrEvent)>(
+    evs: Vec<tinyasr::Event>,
+    push_ms: f64,
+    cur_nllb: &str,
+    engine_name: &str,
+    on_event: &mut F,
+) {
+    for ev in evs {
+        match ev {
+            tinyasr::Event::Partial { open, tail } => {
+                let open_s = words_to_string(&open);
+                let tail_s = words_to_string(&tail);
+                let full = match (open_s.is_empty(), tail_s.is_empty()) {
+                    (true, true) => String::new(),
+                    (false, true) => open_s.clone(),
+                    (true, false) => tail_s.clone(),
+                    (false, false) => format!("{open_s} {tail_s}"),
+                };
+                if !full.is_empty() && !is_spurious_asr_noise(&full) {
+                    on_event(AsrEvent {
+                        text: full,
+                        open_text: open_s,
+                        tail_text: tail_s,
+                        is_final: false,
+                        detected_lang: cur_nllb.to_string(),
+                        asr_ms: push_ms,
+                        engine_name: engine_name.to_string(),
+                        auto_switched: false,
+                        lid_confidence: 1.0,
+                    });
+                }
+            }
+            tinyasr::Event::Commit(ws) | tinyasr::Event::Replace(ws) => {
+                let txt = words_to_string(&ws);
+                if !is_spurious_asr_noise(&txt) {
+                    on_event(AsrEvent {
+                        text: txt,
+                        open_text: String::new(),
+                        tail_text: String::new(),
+                        is_final: true,
+                        detected_lang: cur_nllb.to_string(),
+                        asr_ms: push_ms,
+                        engine_name: engine_name.to_string(),
+                        auto_switched: false,
+                        lid_confidence: 1.0,
+                    });
+                }
+            }
+            tinyasr::Event::Eou { .. } => {}
         }
     }
 }

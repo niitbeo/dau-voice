@@ -3,6 +3,7 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <title>DAU Voice — Phiên Dịch Giọng Nói Trực Tiếp</title>
 <style>
   :root {
@@ -1627,17 +1628,17 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
       <details>
         <summary>Tùy chọn nâng cao (Khóa Google Cloud, Gemini &amp; Thông tin hệ thống)</summary>
         <label for="inp-google-key">Khóa API Google Cloud (Translate v2 &amp; Speech-to-Text)</label>
-        <div style="display:flex;gap:8px;">
-          <input id="inp-google-key" type="password" placeholder="Dán khóa AIza... (để trống nếu muốn tắt khóa Google)" />
-          <button class="btn btn-ghost" style="height:38px;white-space:nowrap;" onclick="saveGoogleKey()">Lưu</button>
-        </div>
+        <form style="display:flex;gap:8px;" onsubmit="event.preventDefault();saveGoogleKey()">
+          <input id="inp-google-key" type="password" autocomplete="off" placeholder="Dán khóa AIza... (để trống nếu muốn tắt khóa Google)" />
+          <button type="submit" class="btn btn-ghost" style="height:38px;white-space:nowrap;">Lưu</button>
+        </form>
         <div id="google-key-status" style="font-size:11px;color:var(--muted);margin-top:6px;">Chưa gắn khóa Google Cloud (đang dùng ngoại tuyến 0đ)</div>
 
         <label for="inp-gemini-key" style="margin-top:12px;">Khóa API Gemini (tùy chọn mở rộng thêm từ vựng)</label>
-        <div style="display:flex;gap:8px;">
-          <input id="inp-gemini-key" type="password" placeholder="Để trống để dùng chế độ chuẩn hóa cục bộ miễn phí" />
-          <button class="btn btn-ghost" style="height:38px;white-space:nowrap;" onclick="saveGeminiKey()">Lưu</button>
-        </div>
+        <form style="display:flex;gap:8px;" onsubmit="event.preventDefault();saveGeminiKey()">
+          <input id="inp-gemini-key" type="password" autocomplete="off" placeholder="Để trống để dùng chế độ chuẩn hóa cục bộ miễn phí" />
+          <button type="submit" class="btn btn-ghost" style="height:38px;white-space:nowrap;">Lưu</button>
+        </form>
         <div id="gemini-status" style="font-size:11px;color:var(--muted);margin-top:6px;">Đang dùng chế độ chuẩn hóa miễn phí trên máy</div>
         <div class="sys-grid">
           <div class="sys-cell">Khởi động<strong id="m-cold">...</strong></div>
@@ -1669,7 +1670,7 @@ pub const STUDIO_HTML: &str = r##"<!doctype html>
       <div class="mm-pack">
         <div>
           <strong style="font-size:13.5px;">Gói Nghe 6 ngôn ngữ chính (TinyASR Rust)</strong>
-          <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">Việt, Anh (+ES/IT/PT), Trung, Nhật, Hàn, Pháp (+DE) + Tự nhận diện 78 NN · Chỉ 211 MB</div>
+          <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">Việt, Anh (+ES/IT/PT), Trung, Nhật, Hàn, Pháp (+DE) + Tự nhận diện 78 NN · Tải ~211 MB (giải nén ~245 MB)</div>
         </div>
         <button id="btn-dl-pack6" class="btn btn-primary" style="width:auto;margin-top:0;height:36px;font-size:12.5px;padding:0 14px;" onclick="downloadModelIds(['pack-6-langs'], false)">Tải trọn bộ 6 NN</button>
       </div>
@@ -2133,14 +2134,20 @@ async function setMtQuantPrefer(prefer) {
   await refreshModelsStatus();
 }
 
+let lastDetectedLang = '';
+
 function langName(code) {
   if (code === 'auto') return 'Tự nhận diện';
   const f = langList.find(l => l.code === code);
   return f ? f.label_vi : code;
 }
 function updatePairLabel() {
-  document.getElementById('spot-pair').textContent =
-    `${langName(document.getElementById('sel-src').value)} → ${langName(document.getElementById('sel-tgt').value)}`;
+  const srcVal = document.getElementById('sel-src').value;
+  const tgtVal = document.getElementById('sel-tgt').value;
+  const srcLbl = (srcVal === 'auto' && isRunning && lastDetectedLang && lastDetectedLang !== 'auto')
+    ? `Tự nhận diện (${langName(lastDetectedLang)})`
+    : langName(srcVal);
+  document.getElementById('spot-pair').textContent = `${srcLbl} → ${langName(tgtVal)}`;
 }
 
 function swapLanguages() {
@@ -3392,11 +3399,11 @@ function connectWS() {
     if (msg.type === 'rms') {
       updateVoiceWave(msg.level ?? msg.rms ?? 0);
     } else if (msg.type === 'asr_lang_detected') {
-      const detName = langName(msg.lang || '');
+      lastDetectedLang = msg.lang || '';
+      const detName = langName(lastDetectedLang);
       const pct = Math.round(Number(msg.confidence || 1) * 100);
       document.getElementById('cap-status').textContent = `Tự nhận diện: ${detName} (${pct}%)`;
-      const tgtName = langName(document.getElementById('sel-tgt').value);
-      document.getElementById('spot-pair').textContent = `Tự nhận diện (${detName}) → ${tgtName}`;
+      updatePairLabel();
     } else if (msg.type === 'audience_stats') {
       renderAudienceStats(msg.total || 0, msg.counts || {});
     } else if (msg.type === 'usage' && msg.usage) {
@@ -3420,7 +3427,9 @@ function connectWS() {
     } else if (msg.type === 'status' && msg.settings) {
       updateModePill();
       isRunning = !!msg.settings.running;
+      if (!isRunning || msg.settings.source_lang !== 'auto') lastDetectedLang = '';
       activeDeviceInfo = msg.settings.device_info || '';
+      updatePairLabel();
       updateToggleUi();
       document.getElementById('cap-status').textContent = formatCaptureStatusText();
       if (isRunning) {
@@ -3443,6 +3452,10 @@ function connectWS() {
         }
       }
     } else if (msg.type === 'asr_partial') {
+      if (msg.detected_lang && msg.detected_lang !== 'auto' && document.getElementById('sel-src').value === 'auto' && lastDetectedLang !== msg.detected_lang) {
+        lastDetectedLang = msg.detected_lang;
+        updatePairLabel();
+      }
       const sp = document.getElementById('spotlight');
       sp.classList.add('live');
       if (!histItems.length) {

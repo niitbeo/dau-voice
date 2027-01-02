@@ -353,6 +353,7 @@ pub struct AppState {
     pub brain: Mutex<SessionBrain>,
     pub asr_hotwords: Arc<std::sync::RwLock<Vec<String>>>,
     pub asr_hotwords_ver: Arc<AtomicU64>,
+    pub live_source_lang: Arc<std::sync::RwLock<String>>,
     pub gemini_key_runtime: Arc<RwLock<String>>,
     pub usage: Arc<ApiUsageTracker>,
     pub settings: RwLock<EngineSettings>,
@@ -441,6 +442,7 @@ impl AppState {
             brain: Mutex::new(SessionBrain::default()),
             asr_hotwords: Arc::new(std::sync::RwLock::new(Vec::new())),
             asr_hotwords_ver: Arc::new(AtomicU64::new(0)),
+            live_source_lang: Arc::new(std::sync::RwLock::new(sl.clone())),
             gemini_key_runtime: core.gemini_key_runtime.clone(),
             usage,
             settings: RwLock::new(EngineSettings {
@@ -1969,18 +1971,31 @@ impl AppState {
                     }
                 })?;
 
+            // Ensure settings hold the active source/target languages BEFORE spawning background
+            // commit workers so dynamic settings reads see the new values from millisecond 0!
+            {
+                let mut s = self.settings.write().await;
+                s.mt_mode = mt_mode.clone();
+                s.source_lang = source_lang.clone();
+                s.target_lang = target_lang.clone();
+            }
+            if let Ok(mut g) = self.live_source_lang.write() {
+                *g = source_lang.clone();
+            }
+
             let state_bg = self.clone();
-            let tgt_l = target_lang.clone();
             let ev_task = tokio::spawn(async move {
                 // Dedicated FIFO commit worker guarantees strict chronological ordering when
-                // ClauseCommitter slices nonstop speech into crisp 10–22 word sentences!
+                // ClauseCommitter slices nonstop speech into crisp 10–22 word sentences, and reads
+                // `settings.target_lang` dynamically on every utterance so hot-switching Dịch sang
+                // mid-session takes effect immediately without restarting capture!
                 let (commit_tx, mut commit_rx) =
-                    mpsc::unbounded_channel::<(String, String, String, f64)>();
+                    mpsc::unbounded_channel::<(String, String, f64)>();
                 let st_commit = state_bg.clone();
                 let commit_worker = tokio::spawn(async move {
-                    while let Some((txt, det, tl, lat)) = commit_rx.recv().await {
+                    while let Some((txt, det, lat)) = commit_rx.recv().await {
                         if let Err(e) = st_commit
-                            .translate_and_publish(txt, Some(det), Some(tl), None, lat)
+                            .translate_and_publish(txt, Some(det), None, None, lat)
                             .await
                         {
                             tracing::warn!("Google gRPC commit translate error: {e}");
@@ -2043,7 +2058,6 @@ impl AppState {
                                     let _ = commit_tx.send((
                                         clause,
                                         detected_lang.clone(),
-                                        tgt_l.clone(),
                                         latency_ms,
                                     ));
                                 }
@@ -2106,14 +2120,16 @@ impl AppState {
                                 let st = state_bg.clone();
                                 let snap_src = stable_src.to_string();
                                 let det = detected_lang.clone();
-                                let tl = tgt_l.clone();
                                 let gen_now = turn_gen.load(Ordering::SeqCst);
                                 let gen_ref = turn_gen.clone();
                                 let inflight_ref = partial_inflight.clone();
                                 let mt_stab_ref = mt_stab.clone();
                                 let extra_stabs_ref = extra_mt_stabs.clone();
                                 tokio::spawn(async move {
-                                    let cur_mt = st.settings.read().await.mt_mode.clone();
+                                    let (cur_mt, tl) = {
+                                        let s = st.settings.read().await;
+                                        (s.mt_mode.clone(), s.target_lang.clone())
+                                    };
                                     let Some(metal) = st.select_metal_for(&cur_mt, &det, &tl) else {
                                         inflight_ref.store(false, Ordering::SeqCst);
                                         return;
@@ -2229,7 +2245,6 @@ impl AppState {
                                 let _ = commit_tx.send((
                                     clause,
                                     detected_lang.clone(),
-                                    tgt_l.clone(),
                                     latency_ms,
                                 ));
                             }
@@ -2328,18 +2343,39 @@ impl AppState {
                     }
                 })?;
 
+            // Ensure settings hold active source/target languages before spawning Soniox consumer
+            {
+                let mut s = self.settings.write().await;
+                s.mt_mode = mt_mode.clone();
+                s.source_lang = source_lang.clone();
+                s.target_lang = target_lang.clone();
+            }
+            if let Ok(mut g) = self.live_source_lang.write() {
+                *g = source_lang.clone();
+            }
+
             // Forward Soniox partial & final events into Studio + LED + QR + Pass-2 Academic Refiner
             let state_bg = self.clone();
-            let tgt_for_partial = target_lang.clone();
+            let soniox_stream_tgt = target_lang.clone();
             let ev_task = tokio::spawn(async move {
                 // FIFO commit worker preserves strict chronological order for Soniox finals
                 let (commit_tx, mut commit_rx) =
                     mpsc::unbounded_channel::<(String, String, String, f64)>();
                 let st_commit = state_bg.clone();
+                let stream_tgt_commit = soniox_stream_tgt.clone();
                 let commit_worker = tokio::spawn(async move {
                     while let Some((orig, trans, det, lat)) = commit_rx.recv().await {
+                        let cur_tgt = st_commit.settings.read().await.target_lang.clone();
+                        // If the operator hot-switched Dịch sang mid-session, discard Soniox's
+                        // stale-language inline translation so publish_soniox_final re-translates
+                        // cleanly into the new live target_lang!
+                        let eff_trans = if cur_tgt == stream_tgt_commit {
+                            trans
+                        } else {
+                            String::new()
+                        };
                         if let Err(e) = st_commit
-                            .publish_soniox_final(orig, trans, det, lat)
+                            .publish_soniox_final(orig, eff_trans, det, lat)
                             .await
                         {
                             tracing::warn!("Soniox commit error: {e}");
@@ -2372,7 +2408,8 @@ impl AppState {
                                     .to_string(),
                                 );
                             }
-                            if !trans.is_empty() {
+                            let cur_tgt = state_bg.settings.read().await.target_lang.clone();
+                            if !trans.is_empty() && cur_tgt == soniox_stream_tgt {
                                 let s_mt = mt_stab.update(&trans);
                                 if s_mt.should_emit {
                                     let st_ev = serde_json::json!({
@@ -2383,7 +2420,7 @@ impl AppState {
                                         "confirmed": s_mt.confirmed,
                                         "tentative": s_mt.tentative,
                                         "source_lang": detected_lang,
-                                        "target_lang": tgt_for_partial,
+                                        "target_lang": cur_tgt,
                                     })
                                     .to_string();
                                     let _ = state_bg.studio_tx.send(st_ev.clone());
@@ -2391,7 +2428,7 @@ impl AppState {
                                         let clients = state_bg.audience_clients.read().await;
                                         clients
                                             .values()
-                                            .filter(|c| c.lang == "main" || c.lang == tgt_for_partial)
+                                            .filter(|c| c.lang == "main" || c.lang == cur_tgt)
                                             .map(|c| c.tx.clone())
                                             .collect()
                                     };
@@ -2478,9 +2515,21 @@ impl AppState {
         let auto_lid = source_lang == "auto";
         let effective_asr_model = "tinyasr".to_string();
 
-        // Bounded FIFO commit worker preserves chronological order while preventing unbounded latency pileup on CPU-only PCs
-        let (off_commit_tx, mut off_commit_rx) =
-            mpsc::channel::<(String, String, String, f64)>(48);
+        // Ensure active languages & mt_mode are visible to workers from millisecond 0
+        {
+            let mut s = self.settings.write().await;
+            s.mt_mode = mt_mode.clone();
+            s.source_lang = source_lang.clone();
+            s.target_lang = target_lang.clone();
+        }
+        if let Ok(mut g) = self.live_source_lang.write() {
+            *g = source_lang.clone();
+        }
+
+        // Bounded FIFO commit worker preserves chronological order while preventing unbounded latency
+        // pileup on CPU-only PCs. Reads `settings.target_lang` dynamically on every utterance so
+        // switching `Dịch sang` mid-session takes effect immediately without restarting capture!
+        let (off_commit_tx, mut off_commit_rx) = mpsc::channel::<(String, String, f64)>(48);
         let st_off_commit = self.clone();
         let mt_stab = Arc::new(Mutex::new(PrefixStabilizer::new(100)));
         let extra_mt_stabs = Arc::new(Mutex::new(
@@ -2489,9 +2538,9 @@ impl AppState {
         let mt_stab_commit = mt_stab.clone();
         let extra_stabs_commit = extra_mt_stabs.clone();
         let off_commit_task = tokio::spawn(async move {
-            let mut pending: Option<(String, String, String, f64)> = None;
+            let mut pending: Option<(String, String, f64)> = None;
             loop {
-                let next_item = if let Some((ref p_txt, _, _, _)) = pending {
+                let next_item = if let Some((ref p_txt, _, _)) = pending {
                     let wait_ms = if p_txt.split_whitespace().count() <= 2 {
                         3000
                     } else {
@@ -2506,7 +2555,7 @@ impl AppState {
                         Ok(Some(item)) => Some(item),
                         Ok(None) => None,
                         Err(_) => {
-                            if let Some((txt, det, tl, asr_ms)) = pending.take() {
+                            if let Some((txt, det, asr_ms)) = pending.take() {
                                 // Drop lone 1-word dangling hesitation ("ĐỂ", "THÌ", "VÀ") if speaker stopped
                                 if txt.split_whitespace().count() == 1 && ends_with_dangling_tail(&txt) {
                                     continue;
@@ -2514,7 +2563,7 @@ impl AppState {
                                 mt_stab_commit.lock().await.reset();
                                 extra_stabs_commit.lock().await.clear();
                                 if let Err(e) = st_off_commit
-                                    .translate_and_publish(txt, Some(det), Some(tl), None, asr_ms)
+                                    .translate_and_publish(txt, Some(det), None, None, asr_ms)
                                     .await
                                 {
                                     tracing::warn!("Offline ASR commit translate error: {e}");
@@ -2527,33 +2576,33 @@ impl AppState {
                     off_commit_rx.recv().await
                 };
 
-                let Some((txt, det, tl, asr_ms)) = next_item else {
-                    if let Some((p_txt, p_det, p_tl, p_asr)) = pending.take() {
+                let Some((txt, det, asr_ms)) = next_item else {
+                    if let Some((p_txt, p_det, p_asr)) = pending.take() {
                         let _ = st_off_commit
-                            .translate_and_publish(p_txt, Some(p_det), Some(p_tl), None, p_asr)
+                            .translate_and_publish(p_txt, Some(p_det), None, None, p_asr)
                             .await;
                     }
                     break;
                 };
 
-                let (merged_txt, merged_det, merged_tl, merged_asr) =
-                    if let Some((p_txt, p_det, p_tl, p_asr)) = pending.take() {
-                        if p_det == det && p_tl == tl {
-                            (format!("{p_txt} {txt}"), det, tl, p_asr.max(asr_ms))
+                let (merged_txt, merged_det, merged_asr) =
+                    if let Some((p_txt, p_det, p_asr)) = pending.take() {
+                        if p_det == det {
+                            (format!("{p_txt} {txt}"), det, p_asr.max(asr_ms))
                         } else {
                             let _ = st_off_commit
-                                .translate_and_publish(p_txt, Some(p_det), Some(p_tl), None, p_asr)
+                                .translate_and_publish(p_txt, Some(p_det), None, None, p_asr)
                                 .await;
-                            (txt, det, tl, asr_ms)
+                            (txt, det, asr_ms)
                         }
                     } else {
-                        (txt, det, tl, asr_ms)
+                        (txt, det, asr_ms)
                     };
 
                 // If speaker briefly paused on a dangling preposition/classifier ("...hướng dẫn của"),
                 // wait up to 1.6s to merge the immediately following noun phrase into one intact sentence!
                 if merged_txt.split_whitespace().count() <= 34 && ends_with_dangling_tail(&merged_txt) {
-                    pending = Some((merged_txt, merged_det, merged_tl, merged_asr));
+                    pending = Some((merged_txt, merged_det, merged_asr));
                     continue;
                 }
 
@@ -2563,7 +2612,7 @@ impl AppState {
                     .translate_and_publish(
                         merged_txt,
                         Some(merged_det),
-                        Some(merged_tl),
+                        None,
                         None,
                         merged_asr,
                     )
@@ -2576,7 +2625,7 @@ impl AppState {
 
         let state_bg = self.clone();
         let rt_handle = tokio::runtime::Handle::current();
-        let tgt_l_off = target_lang.clone();
+        let live_src_shared = self.live_source_lang.clone();
         let hw_shared = self.asr_hotwords.clone();
         let hw_ver_shared = self.asr_hotwords_ver.clone();
         let pool_run = self.core.asr_pool.clone();
@@ -2595,6 +2644,7 @@ impl AppState {
                     models_run,
                     start_nllb,
                     auto_lid,
+                    live_src_shared,
                     pcm_rx,
                     hw_shared,
                     hw_ver_shared,
@@ -2675,7 +2725,6 @@ impl AppState {
                                     .try_send((
                                         norm_final,
                                         ev.detected_lang.clone(),
-                                        tgt_l_off.clone(),
                                         ev.asr_ms,
                                     ))
                                     .is_err()
@@ -3131,6 +3180,50 @@ mod e2e_tests {
         assert!(
             cache_len <= 125,
             "audience_cache should remain bounded, got {cache_len}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_live_target_lang_hot_switch_applies_immediately() {
+        let mgr = RoomManager::new_for_unit_test(18899);
+        let room = mgr.default_room().await;
+        {
+            let mut s = room.settings.write().await;
+            s.pass2_scientific = false;
+            s.source_lang = "auto".to_string();
+            s.target_lang = "eng_Latn".to_string();
+        }
+        // First utterance while target_lang == eng_Latn (same-lang passthrough for eng_Latn input)
+        let e1 = room
+            .translate_and_publish(
+                "Sustainable architecture reduces emissions.".to_string(),
+                Some("eng_Latn".to_string()),
+                None,
+                Some("offline-metal".to_string()),
+                12.0,
+            )
+            .await
+            .expect("publish e1");
+        assert_eq!(e1.target_lang, "eng_Latn");
+
+        // Mid-session hot-switch of target_lang -> vie_Latn (as POST /api/settings does)
+        {
+            let mut s = room.settings.write().await;
+            s.target_lang = "vie_Latn".to_string();
+        }
+        let e2 = room
+            .translate_and_publish(
+                "Xin chào hội nghị kiến trúc Đà Nẵng.".to_string(),
+                Some("vie_Latn".to_string()),
+                None,
+                Some("offline-metal".to_string()),
+                12.0,
+            )
+            .await
+            .expect("publish e2");
+        assert_eq!(
+            e2.target_lang, "vie_Latn",
+            "expected hot-switched target_lang to apply immediately when tgt_lang_override is None"
         );
     }
 }

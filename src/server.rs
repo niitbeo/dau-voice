@@ -532,6 +532,8 @@ async fn require_operator_auth(
 pub fn build_router(manager: Arc<RoomManager>) -> Router {
     // Public read-only routes accessible to conference guests over Wi-Fi LAN / Cloudflare
     let public_routes = Router::new()
+        .route("/favicon.ico", get(api_favicon_svg))
+        .route("/favicon.svg", get(api_favicon_svg))
         .route("/audience", get(|| async { Html(AUDIENCE_HTML) }))
         .route("/api/languages", get(api_languages))
         .route("/ws/audience", get(ws_audience));
@@ -833,6 +835,19 @@ async fn api_devices() -> impl IntoResponse {
     Json(serde_json::json!({ "devices": list_input_devices() }))
 }
 
+async fn api_favicon_svg() -> Response {
+    const FAVICON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#4f46e5"/><stop offset="100%" stop-color="#7c3aed"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#g)"/><path d="M8 14v4M12 10v12M16 7v18M20 11v10M24 14v4" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/></svg>"##;
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/svg+xml; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        FAVICON_SVG,
+    )
+        .into_response()
+}
+
 async fn api_languages() -> impl IntoResponse {
     Json(serde_json::json!({ "languages": LANGUAGES }))
 }
@@ -961,7 +976,10 @@ async fn api_settings(
             s.asr_model = a;
         }
         if let Some(sl) = payload.source_lang {
-            s.source_lang = sl;
+            s.source_lang = sl.clone();
+            if let Ok(mut g) = state.live_source_lang.write() {
+                *g = sl;
+            }
         }
         if let Some(tl) = payload.target_lang {
             s.target_lang = tl;

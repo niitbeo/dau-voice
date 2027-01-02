@@ -1,6 +1,6 @@
 [package]
 name = "dau-voice"
-version = "2.0.1"
+version = "2.0.2"
 description = "DAU Voice — Offline Conference Live Interpretation Desktop App"
 authors = ["Da Nang University of Architecture"]
 edition = "2021"

@@ -116,7 +116,10 @@ async fn main() -> anyhow::Result<()> {
 
     let auth_mode = "Direct Loopback + Admin Token (Remote LAN / Cloudflare Locked)";
     println!("============================================================");
-    println!("  DAU Voice v2.0.1 — Pure-Rust TinyASR + Multi-Room Live AI");
+    println!(
+        "  DAU Voice v{} — Pure-Rust TinyASR + Multi-Room Live AI",
+        env!("CARGO_PKG_VERSION")
+    );
     println!("  Da Nang University of Architecture (Apache-2.0 / 0đ Offline)");
     println!("============================================================");
     println!("  Cold start   : {:.1} ms", cold_start_ms);

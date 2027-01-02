@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 <title>DAU Voice — Màn Hình Chiếu Hội Nghị</title>
 <style>
   :root {
@@ -1097,6 +1098,8 @@ let presentArmed = false;
 let eventBannerText = localStorage.getItem('av_led_banner') || '';
 
 let langMap = {};
+let overlaySettings = null;
+let overlayDetectedLang = '';
 let allEntries = [];
 let paceQueue = [];
 let paceBusy = false;
@@ -1967,7 +1970,13 @@ function renderAllViews(animateLatest, upgradedId, prevMtForDiff) {
 
 function updateLangHeaders(settings) {
   if (!settings) return;
-  const s = langLabel(settings.source_lang);
+  overlaySettings = settings;
+  if (settings.running === false || settings.source_lang !== 'auto') {
+    overlayDetectedLang = '';
+  }
+  const s = (settings.source_lang === 'auto' && overlayDetectedLang)
+    ? `Tự nhận diện (${langLabel(overlayDetectedLang)})`
+    : langLabel(settings.source_lang);
   const t = langLabel(settings.target_lang);
   document.getElementById('ft-src-lang').textContent = s;
   document.getElementById('ft-tgt-lang').textContent = t;
@@ -2005,9 +2014,13 @@ async function hydrateInitial() {
       document.title = `${h.room_name} — Màn hình chiếu DAU Voice`;
     }
     for (const l of (langs.languages || [])) langMap[l.code] = l.label_vi;
+    allEntries = (h.history || []).slice(-60);
+    if (h.settings && h.settings.running && h.settings.source_lang === 'auto' && allEntries.length) {
+      const lastSrc = allEntries[allEntries.length - 1].source_lang || '';
+      if (lastSrc && lastSrc !== 'auto') overlayDetectedLang = lastSrc;
+    }
     updateLangHeaders(h.settings);
     document.getElementById('qr-dock-count').textContent = `${h.audience_total || 0} đang tham gia`;
-    allEntries = (h.history || []).slice(-60);
     renderAllViews(false);
     scrollAllToBottom();
   } catch (_) {}
@@ -2078,7 +2091,18 @@ function connect() {
       renderAllViews(false);
       return;
     }
+    if (m.type === 'asr_lang_detected') {
+      if (m.lang && m.lang !== 'auto') {
+        overlayDetectedLang = m.lang;
+        if (overlaySettings) updateLangHeaders(overlaySettings);
+      }
+      return;
+    }
     if (m.type === 'asr_partial') {
+      if (m.detected_lang && m.detected_lang !== 'auto' && overlaySettings && overlaySettings.source_lang === 'auto' && overlayDetectedLang !== m.detected_lang) {
+        overlayDetectedLang = m.detected_lang;
+        updateLangHeaders(overlaySettings);
+      }
       if (calmStaticMode || isPaused) return;
       liveState.active = true;
       liveState.srcConf = m.confirmed || '';
@@ -2098,6 +2122,10 @@ function connect() {
       return;
     }
     if (m.type === 'final') {
+      if (m.entry && m.entry.source_lang && m.entry.source_lang !== 'auto' && overlaySettings && overlaySettings.source_lang === 'auto' && overlayDetectedLang !== m.entry.source_lang) {
+        overlayDetectedLang = m.entry.source_lang;
+        updateLangHeaders(overlaySettings);
+      }
       enqueueFinalEntry(m.entry);
       return;
     }

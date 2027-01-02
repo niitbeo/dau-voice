@@ -1,6 +1,6 @@
 [package]
 name = "auravoice-rs"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 description = "DAU Voice v2.0 — 100% Pure Rust Real-Time Conference AI (Telegram TinyASR + Hy-MT3 1.8B GGUF + Multi-Room QR Studio)"
 
